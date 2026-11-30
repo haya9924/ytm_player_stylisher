@@ -33,6 +33,9 @@ public final class ArtworkGradientView extends View implements Runnable, ViewTre
     // Only a tiny blurred thumbnail is retained, never the original album image.
     private static Bitmap cachedBlur;
     private static long cachedAt;
+    // Bumped whenever ArtworkTheme drops the sampled artwork, so attached views do not keep a
+    // blur of a previous track (or of a previous process run) on screen.
+    private static volatile int cacheEpoch;
     private static final int SIZE = 32;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF destination = new RectF();
@@ -46,6 +49,7 @@ public final class ArtworkGradientView extends View implements Runnable, ViewTre
     private long transitionStarted;
     private int lastGeneration = -1;
     private int strength = -1;
+    private int seenEpoch;
     private int thumbnailId;
     private int miniPagerId;
     private int miniThumbnailId;
@@ -65,6 +69,7 @@ public final class ArtworkGradientView extends View implements Runnable, ViewTre
         super.onAttachedToWindow();
         owner = findOwner();
         getViewTreeObserver().addOnPreDrawListener(this);
+        seenEpoch = cacheEpoch;
         if (blurred == null && cachedBlur != null && !cachedBlur.isRecycled()
                 && SystemClock.elapsedRealtime() - cachedAt < CACHE_MAX_AGE_MS) {
             blurred = cachedBlur;
@@ -113,6 +118,11 @@ public final class ArtworkGradientView extends View implements Runnable, ViewTre
 
     @Override public void run() {
         try {
+            if (seenEpoch != cacheEpoch) {
+                // ArtworkTheme dropped the sampled tile: never keep the old blur visible.
+                seenEpoch = cacheEpoch;
+                clearArtwork();
+            }
             int next = Math.max(0, Math.min(100, getContext()
                     .getSharedPreferences(GradientSettingsActivity.PREFS, Context.MODE_PRIVATE)
                     .getInt(GradientSettingsActivity.STRENGTH, GradientSettingsActivity.DEFAULT_STRENGTH)));
@@ -204,6 +214,14 @@ public final class ArtworkGradientView extends View implements Runnable, ViewTre
         cachedBlur = next;
         cachedAt = SystemClock.elapsedRealtime();
         invalidate();
+    }
+
+    /** Called by ArtworkTheme when the sampled artwork is dropped. No View is touched here, so
+     * this is safe off the main thread; attached views notice the epoch and clear themselves. */
+    static synchronized void dropCachedPlaybackArtwork() {
+        cachedBlur = null;
+        cachedAt = 0;
+        cacheEpoch++;
     }
 
     private static boolean usable(Bitmap bitmap) {

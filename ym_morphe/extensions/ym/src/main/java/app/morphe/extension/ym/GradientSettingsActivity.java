@@ -31,6 +31,8 @@ public final class GradientSettingsActivity extends Activity {
     /** Budget presets: value in MiB; 0 means the standard host budget. */
     private static final int[] PRESET_MIB = {0, 128, 256, 512, 1024, 2048};
     private static final String[] PRESET_LABELS = {"標準", "128MB", "256MB", "512MB", "1024MB", "2048MB"};
+    /** Budgets compared in the chart view; the active effective budget is appended when absent. */
+    private static final int[] COMPARISON_BUDGETS_MIB = {128, 256, 512, 1024};
     private static final String INCOMPLETE_PREVIEW =
             "有効な数値を入力すると推測削減量を再計算します（キャッシュ上限: 0 または 16〜2048 MB）";
     private static final int PRESET_SELECTED_COLOR = 0xFF8CC8FF;
@@ -42,6 +44,7 @@ public final class GradientSettingsActivity extends Activity {
     private EditText percentField;
     private TextView previewBody;
     private TextView actualStatsBody;
+    private CacheSavingsChartView chartView;
     private Button[] presetButtons;
     private int[] presetDefaultColors;
     private boolean previewReady;
@@ -282,6 +285,12 @@ public final class GradientSettingsActivity extends Activity {
         cardTitle.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(cardTitle);
 
+        chartView = new CacheSavingsChartView(this);
+        chartView.setContentDescription("推測データ削減量のグラフ");
+        LinearLayout.LayoutParams chartParams = new LinearLayout.LayoutParams(-1, -2);
+        chartParams.topMargin = pad / 3;
+        card.addView(chartView, chartParams);
+
         previewBody = new TextView(this);
         previewBody.setPadding(0, pad / 3, 0, 0);
         card.addView(previewBody);
@@ -338,16 +347,22 @@ public final class GradientSettingsActivity extends Activity {
         updateActualStats(latestSnapshot, budgetValue);
         if (budgetValue < 0 || playCountValue < 1 || secondsValue < 1 || percentValue < 1) {
             previewBody.setText(INCOMPLETE_PREVIEW);
+            clearChart(INCOMPLETE_PREVIEW);
             return;
         }
+        boolean retentionEnabled = retentionSwitch.isChecked();
+        CacheRetentionCriteria criteria =
+                new CacheRetentionCriteria(playCountValue, secondsValue, percentValue);
         CacheSavingsEstimator.Estimate estimate;
         try {
-            estimate = CacheSavingsEstimator.estimate(latestSnapshot, retentionSwitch.isChecked(),
-                    budgetValue, new CacheRetentionCriteria(playCountValue, secondsValue, percentValue));
+            estimate = CacheSavingsEstimator.estimate(latestSnapshot, retentionEnabled,
+                    budgetValue, criteria);
         } catch (RuntimeException | LinkageError unavailable) {
             previewBody.setText("推測値を計算できませんでした。入力内容を確認してください。");
+            clearChart("推測値を計算できませんでした。入力内容を確認してください。");
             return;
         }
+        updateChart(estimate, retentionEnabled, criteria);
         StringBuilder text = new StringBuilder();
         text.append("推測データ削減量（月間目安）: ").append(formatMiB(estimate.monthlyTotalSavedBytes))
                 .append(" / 月");
@@ -388,6 +403,50 @@ public final class GradientSettingsActivity extends Activity {
         }
         text.append("\n\n※ 推測値です。実際の通信削減量は聴く曲の重複度・有効期限・OS のキャッシュ掃除で変動し、動画再生は対象外です。");
         previewBody.setText(text.toString());
+    }
+
+    /**
+     * Rebuilds both charts: the standard/current comparison plus a per-budget bar for each preset
+     * and the active effective budget. Each preset is estimated with the same snapshot, criteria and
+     * retention toggle, so a changed input is visible immediately.
+     */
+    private void updateChart(CacheSavingsEstimator.Estimate estimate, boolean retentionEnabled,
+            CacheRetentionCriteria criteria) {
+        if (chartView == null) return;
+        int[] presets = COMPARISON_BUDGETS_MIB;
+        int activeMiB = (int) Math.round(estimate.effectiveBudgetBytes / (1024.0 * 1024.0));
+        boolean activeIsPreset = false;
+        for (int preset : presets) {
+            if (preset == activeMiB) {
+                activeIsPreset = true;
+                break;
+            }
+        }
+        int[] budgets;
+        if (activeIsPreset || activeMiB <= 0
+                || !CacheRetentionPreferences.isValidBudgetMiB(activeMiB)) {
+            budgets = presets.clone();
+        } else {
+            budgets = new int[presets.length + 1];
+            System.arraycopy(presets, 0, budgets, 0, presets.length);
+            budgets[presets.length] = activeMiB;
+        }
+        long[] saved = new long[budgets.length];
+        for (int i = 0; i < budgets.length; i++) {
+            try {
+                saved[i] = CacheSavingsEstimator.estimate(latestSnapshot, retentionEnabled,
+                        budgets[i], criteria).monthlyTotalSavedBytes;
+            } catch (RuntimeException | LinkageError unavailable) {
+                saved[i] = 0L;
+            }
+        }
+        chartView.setChartData(estimate, budgets, saved, retentionEnabled);
+    }
+
+    /** Clears the charts so a placeholder prompt is shown instead of stale bars. */
+    private void clearChart(String message) {
+        if (chartView == null) return;
+        chartView.clearData(message);
     }
 
     /** Real device state, kept separate from the modelled estimate. */

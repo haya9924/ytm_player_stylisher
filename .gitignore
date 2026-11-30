@@ -3,6 +3,7 @@
 /morphe-patcher/
 /morphe-patches/
 /morphe-patches-library/
+/morphe-patches-library
 /research/
 /output/
 /crash_*
@@ -68,3 +69,6 @@ secrets*
 **/.config/
 *service-account*.json
 *service_account*.json
+
+# Local Gradle user home used when the machine-level cache is read-only.
+/.gradle-home/

@@ -67,6 +67,14 @@ public final class CacheSavingsEstimatorTest {
         check(on.monthlyRetentionBonusBytes > 0L, "retention adds savings");
         check(on.monthlyTotalSavedBytes == on.monthlyStandardSavedBytes + on.monthlyRetentionBonusBytes,
                 "total is plain LRU plus the retention bonus");
+        check(on.monthlyTotalSavedBytes == on.monthlyPlainLruSavedBytes + on.monthlyRetentionBonusBytes,
+                "total is the plain LRU at the chosen budget plus the retention bonus");
+        check(on.monthlyPlainLruSavedBytes > 0L, "plain LRU at the chosen budget saves something");
+        check(on.monthlyBaselineBytes >= on.monthlyTotalSavedBytes,
+                "the no-cache baseline is at least the total saved bytes");
+        check(on.monthlyBaselineBytes >= on.monthlyPlainLruSavedBytes + on.monthlyRetentionBonusBytes,
+                "the baseline can never make the remaining-traffic segment negative");
+        check(on.monthlyBaselineBytes > 0L, "the monthly baseline is positive");
         check(on.monthlyDeltaVsStandardBytes
                 == on.monthlyTotalSavedBytes - on.monthlyStandardSavedBytes, "delta is derived");
         check(!on.lowStorageWarning, "unknown storage never warns");
@@ -90,6 +98,19 @@ public final class CacheSavingsEstimatorTest {
         check(on.monthlyTotalSavedBytes > off.monthlyTotalSavedBytes,
                 "enabled retention saves more than plain LRU");
         check(on.monthlyDeltaVsStandardBytes > 0L, "enabled retention beats the standard budget");
+
+        // The added fields must stay coherent with and without retention.
+        check(off.monthlyPlainLruSavedBytes == on.monthlyPlainLruSavedBytes,
+                "the plain-LRU estimate at the chosen budget is retention-independent");
+        check(off.monthlyTotalSavedBytes
+                == off.monthlyPlainLruSavedBytes + off.monthlyRetentionBonusBytes,
+                "disabled total is the plain LRU at the chosen budget");
+        check(on.monthlyBaselineBytes >= on.monthlyTotalSavedBytes,
+                "the enabled baseline covers the total savings");
+        check(off.monthlyBaselineBytes >= off.monthlyTotalSavedBytes,
+                "the disabled baseline covers the total savings");
+        check(on.monthlyBaselineBytes >= off.monthlyBaselineBytes,
+                "the baseline never shrinks when retention is enabled");
     }
 
     private static void budgetIncreasesTotal() {

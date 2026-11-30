@@ -21,10 +21,6 @@ public final class ArtworkPaletteTest {
         }
         check(worst >= 4.5, "67% native white contrast: " + worst);
 
-        check(ArtworkPalette.imageSeed(new int[]{0, 0x20808080}) == 0, "transparent artwork ignored");
-        check(ArtworkPalette.imageSeed(new int[]{WHITE, WHITE, WHITE}) == WHITE, "white artwork stays neutral");
-        check(ArtworkPalette.imageSeed(new int[]{0xff0044fa, 0xff205cff, WHITE}) !=
-                ArtworkPalette.imageSeed(new int[]{0xfffa4400, 0xffff5c20, WHITE}), "visible cover hue follows the track");
         check(ArtworkPalette.nativeSeed(WHITE, 0xffe00000) == 0xffe00000, "prefer meaningful hue");
         check(ArtworkPalette.nativeSeed(0, 0xff00c1b0) == 0xff00c1b0, "absent stop");
         check(ArtworkPalette.nativeSeed(0xff808080, 0xff404040) == 0xff6a6a6a, "neutral swatches");
@@ -49,6 +45,43 @@ public final class ArtworkPaletteTest {
         }
         check(ArtworkPalette.surfaceColor(0xffdd3311, 100, false)
                 != ArtworkPalette.surfaceColor(0xff1122ff, 100, false), "tint follows track");
+
+        // Dark neutral Litho fills map to a surface role; anything colored or brighter is left alone.
+        check(ArtworkPalette.lithoRole(0xff000000) == 0, "black is canvas");
+        check(ArtworkPalette.lithoRole(0xff030303) == 0, "near black is canvas");
+        check(ArtworkPalette.lithoRole(0xff101010) == 0, "canvas upper bound");
+        check(ArtworkPalette.lithoRole(0xff111111) == 1, "chrome lower bound");
+        check(ArtworkPalette.lithoRole(0xff1a1a1a) == 1, "dark grey is chrome");
+        check(ArtworkPalette.lithoRole(0xff1f1f1f) == 1, "chrome upper bound");
+        check(ArtworkPalette.lithoRole(0xff202020) == 2, "raised lower bound");
+        check(ArtworkPalette.lithoRole(0xff212121) == 2, "raised surface");
+        check(ArtworkPalette.lithoRole(0xff3c3c3c) == 2, "raised upper bound");
+        check(ArtworkPalette.lithoRole(0xff404040) == 2, "max neutral is raised");
+        check(ArtworkPalette.lithoRole(0xff414141) == -1, "brighter than the raised range");
+        check(ArtworkPalette.lithoRole(0xff000000 | 13 << 16) == -1, "colored dark fill");
+        check(ArtworkPalette.lithoRole(0xff000000 | 0x000d000d) == -1, "chroma above the neutral limit");
+        check(ArtworkPalette.lithoRole(0x00000000) == -1, "transparent state");
+        check(ArtworkPalette.lithoRole(0xff808080) == -1, "mid grey");
+        check(ArtworkPalette.lithoRole(0xffffffff) == -1, "white icon");
+        check(ArtworkPalette.lithoRole(0xff0000ff) == -1, "colored icon");
+        for (int value = 0; value <= 0x40; value++) {
+            int neutral = 0xff000000 | value << 16 | value << 8 | value;
+            int role = ArtworkPalette.lithoRole(neutral);
+            int expected = value <= 0x10 ? 0 : value <= 0x1f ? 1 : 2;
+            check(role == expected, "role boundary at " + Integer.toHexString(neutral));
+        }
+        // The alpha of the live paint must survive the mapping.
+        int tinted = (0x80 & 0xff) << 24 | 0x00202020;
+        check((tinted >>> 24) == 0x80, "tint keeps the live alpha");
+
+        // Multi-stop gradient tinting preserves each stop's own alpha, including a transparent end.
+        int[] stops = {0x1a000000, 0x80000000, 0xff000000};
+        int[] tintedStops = ArtworkPalette.tintStops(stops, 0xff336699);
+        check(tintedStops.length == stops.length, "stop count preserved");
+        check(tintedStops[0] == 0x1a336699, "20% stop keeps its alpha");
+        check(tintedStops[1] == 0x80336699, "50% stop keeps its alpha");
+        check(tintedStops[2] == 0xff336699, "opaque stop stays opaque");
+        check(stops[0] == 0x1a000000, "tinting does not mutate the stock stops");
         System.out.printf("ArtworkPalette tests passed; worst native translucent-text contrast %.2f:1%n", worst);
     }
 

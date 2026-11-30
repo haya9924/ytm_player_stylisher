@@ -28,8 +28,8 @@ with zipfile.ZipFile(bandle) as z:
     names = z.namelist()
     assert "extensions/ym.mpe" in names, "player extension missing"
     assert not any(n.startswith(("extensions/music", "extensions/youtube", "extensions/shared", "extensions/reddit")) for n in names)
-    # Exactly one patch entry point should be exposed.
-    assert sum(n.startswith("app/morphe/patches/music/layout/classicplayer/") for n in names) >= 1
+    for patch_class in ("ClassicPlayerPatchKt", "PlayerActionOverflowPatchKt"):
+        assert f"app/morphe/patches/music/layout/classicplayer/{patch_class}.class" in names
 
 with zipfile.ZipFile(patched_apk) as z:
     dex = [n for n in z.namelist() if n.endswith(".dex")]
@@ -37,4 +37,4 @@ with zipfile.ZipFile(patched_apk) as z:
     for name in (b"ArtworkGradientView", b"GradientSettingsActivity", b"AudioVideoPill"):
         assert any(b"Lapp/morphe/extension/ym/" + name + b";" in content for content in data), name
 
-print("OK: standalone bundle contains only ym_morphe, and injected extension is present")
+print("OK: both patch entry classes and the shared player extension are present")

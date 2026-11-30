@@ -31,6 +31,8 @@ import java.util.concurrent.locks.Lock;
 public final class NativeCacheRetention {
     private static final int MAX_LOOKUP = 8;
     private static final int MAX_TRACKS = 50;
+    /** Bounded number of recently resolved cached lookup keys kept for the badge fallback. */
+    private static final int MAX_RECENT_CACHED = 16;
     private static final long MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000;
     private static final AtomicInteger reports = new AtomicInteger();
     private static final AtomicInteger scopeReports = new AtomicInteger();
@@ -51,6 +53,17 @@ public final class NativeCacheRetention {
     /** Restored installation-bound track keys, or null. Guarded by POLICY_LOCK. */
     private static Persisted persisted;
     private static final Object POLICY_LOCK = new Object();
+    /**
+     * Leaf lock guarding the bounded recent-cached-lookup LRU. Lock order is
+     * {@code hostLock -> POLICY_LOCK -> RECENT_LOCK}: this monitor is always acquired last and is
+     * never held while acquiring the host lock or {@link #POLICY_LOCK}, so it cannot form a cycle
+     * with either.
+     */
+    private static final Object RECENT_LOCK = new Object();
+    /** Recently resolved cached lookup keys for the current {@code (backend, backendEpoch)}. */
+    private static final LinkedHashMap<String, Long> recentCachedTracks = new LinkedHashMap<>();
+    private static WeakReference<Object> recentCachedBackend = new WeakReference<>(null);
+    private static long recentCachedBackendEpoch = -1L;
     private static volatile Backend observedBackend;
     private static volatile long backendEpoch;
 
@@ -139,6 +152,7 @@ public final class NativeCacheRetention {
                         qualified.clear();
                         activePolicy = null;
                         persisted = null;
+                        clearRecentCached();
                     }
                     observeBackendLocked(backend, fields, true);
                     scopedAccount = account;
@@ -211,6 +225,7 @@ public final class NativeCacheRetention {
         qualifiedAccount = null;
         scopedAccount = null;
         persisted = null;
+        clearRecentCached();
         clearBackendObservationLocked(true);
     }
 
@@ -222,8 +237,101 @@ public final class NativeCacheRetention {
 
     static boolean badgeMayBeActive() {
         Spared hit = spared;
-        return observedBackend != null && activePolicy != null && hit != null
-                && hit.accountEpoch == accountEpoch && hit.backendEpoch == backendEpoch;
+        // Retention being enabled with a live backend/policy is enough for the icon to appear: the
+        // retained-cache probe is what decides visibility, not the 5s eviction-confirmation window.
+        return (retentionEnabled && observedBackend != null && activePolicy != null)
+                || (observedBackend != null && activePolicy != null && hit != null
+                && hit.accountEpoch == accountEpoch && hit.backendEpoch == backendEpoch);
+    }
+
+    /**
+     * True while the currently playing track is preferred by the active retention policy AND its
+     * audio is still present in the observed native cache. Stays true for the whole time such a
+     * track plays, unlike {@link #currentTrackSpared()} which is a short confirmation window.
+     *
+     * <p>Lock discipline: every snapshot is read lock-free; the host lock is only ever acquired with
+     * a zero-wait {@code tryLock()} and is released before any other monitor is touched. The
+     * {@link #RECENT_LOCK} leaf is never held while taking the host lock.
+     */
+    public static boolean currentTrackRetained() {
+        if (!retentionEnabled) return false;
+        Backend currentBackend = observedBackend;
+        Policy currentPolicy = activePolicy;
+        long epoch = accountEpoch;
+        String track = currentTrack;
+        String account = currentAccount;
+        Spared hit = spared;
+        if (currentBackend == null || currentPolicy == null
+                || currentPolicy.accountEpoch != epoch
+                || !currentPolicy.account.equals(account)
+                || track == null) return false;
+        Object raw = currentBackend.ref.get();
+        if (!backendIsCurrent(currentBackend, raw)) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (!currentPolicy.prefers(track, now)) return false;
+
+        Fields fields = currentBackend.fields;
+        if (fields.hostLock != null) {
+            try {
+                Object candidate = fields.hostLock.get(raw);
+                if (candidate instanceof Lock) {
+                    Lock lock = (Lock) candidate;
+                    // Zero-wait: never block the player/UI thread on the host cache lock.
+                    if (lock.tryLock()) {
+                        try {
+                            Map<?, ?> entries = (Map<?, ?>) fields.entries.get(raw);
+                            if (entries == null) return false;
+                            return fields.audioOnly(entries, track);
+                        } finally {
+                            lock.unlock();
+                        }
+                    }
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // Fall through to the lock-free evidence below.
+            }
+        }
+        // Without an acquirable host lock, use the eviction decision or a recent cached lookup for
+        // the same (backend, backendEpoch). Neither proves eviction happened, only that the track
+        // was cached when last observed.
+        if (hit != null && hit.accountEpoch == epoch && hit.backendEpoch == currentBackend.epoch
+                && hit.track.equals(track) && hit.backend.get() == raw) return true;
+        return recentlyCached(raw, currentBackend.epoch, track);
+    }
+
+    /** Records a successfully resolved cached lookup key for the badge fallback LRU. */
+    private static void rememberCachedLookup(Object backend, long epoch, String track) {
+        if (track == null) return;
+        synchronized (RECENT_LOCK) {
+            if (recentCachedBackend.get() != backend || recentCachedBackendEpoch != epoch) {
+                recentCachedTracks.clear();
+                recentCachedBackend = new WeakReference<>(backend);
+                recentCachedBackendEpoch = epoch;
+            }
+            recentCachedTracks.remove(track);
+            recentCachedTracks.put(track, SystemClock.elapsedRealtime());
+            Iterator<String> eldest = recentCachedTracks.keySet().iterator();
+            while (recentCachedTracks.size() > MAX_RECENT_CACHED && eldest.hasNext()) {
+                eldest.next();
+                eldest.remove();
+            }
+        }
+    }
+
+    private static boolean recentlyCached(Object backend, long epoch, String track) {
+        synchronized (RECENT_LOCK) {
+            if (recentCachedBackend.get() != backend || recentCachedBackendEpoch != epoch) return false;
+            return recentCachedTracks.containsKey(track);
+        }
+    }
+
+    /** Drops the recent-cached-lookup evidence on a backend or account transition. */
+    private static void clearRecentCached() {
+        synchronized (RECENT_LOCK) {
+            recentCachedTracks.clear();
+            recentCachedBackend.clear();
+            recentCachedBackendEpoch = -1L;
+        }
     }
 
     public static boolean currentTrackSpared() {
@@ -329,6 +437,9 @@ public final class NativeCacheRetention {
             Fields fields = currentBackend.fields;
             if (decodedKey.getClass() != fields.keyClass) return;
             String key = (String) fields.keyId.get(decodedKey);
+            // A successful native lookup is positive evidence that this track is cached right now.
+            // The bounded LRU is fenced on the observed backend/backendEpoch pair.
+            rememberCachedLookup(backend, currentBackend.epoch, key);
             Spared hit = spared;
             if (hit != null && hit.accountEpoch == epoch && hit.backendEpoch == currentBackend.epoch
                     && hit.backend.get() == backend
@@ -462,6 +573,8 @@ public final class NativeCacheRetention {
         Backend current = observedBackend;
         if (current != null && current.matches(candidate) && current.scoped == scoped) return current;
         backendEpoch++;
+        // A replaced backend invalidates the lookup evidence tied to the previous backendEpoch.
+        clearRecentCached();
         Backend observed = new Backend(candidate, fields, backendEpoch, scoped);
         observedBackend = observed;
         return observed;
@@ -479,6 +592,7 @@ public final class NativeCacheRetention {
         if (scopedOnly && !current.scoped) return;
         observedBackend = null;
         backendEpoch++;
+        clearRecentCached();
     }
 
     /** Lock-free by contract: later this runs while the native cache lock is already held. */

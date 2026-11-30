@@ -89,6 +89,28 @@ final class ArtworkPalette {
         return scaled(rr, gg, bb, low);
     }
 
+    /** Surface role for a dark neutral Litho fill, or -1 when the fill is not a themeable surface.
+     * Only neutral colours are matched so that coloured artwork, icons and translucent pressed
+     * states keep the host's own colours. The caller preserves the live alpha. */
+    static int lithoRole(int color) {
+        if ((color >>> 24) == 0) return -1;
+        int r = red(color), g = green(color), b = blue(color);
+        int max = Math.max(r, Math.max(g, b));
+        if (max > 0x40) return -1;
+        if (max - Math.min(r, Math.min(g, b)) > 12) return -1;
+        return max <= 0x10 ? 0 : max <= 0x1f ? 1 : 2;
+    }
+
+    /** Tint the RGB of each gradient stop while keeping the alpha the stock gradient declares.
+     * Multi-stop shapes (Home's browse gradient) fade to transparent, so the alpha must survive. */
+    static int[] tintStops(int[] stops, int color) {
+        int[] tinted = new int[stops.length];
+        for (int i = 0; i < stops.length; i++) {
+            tinted[i] = (stops[i] & 0xff000000) | (color & 0x00ffffff);
+        }
+        return tinted;
+    }
+
     static double relativeLuminance(int color) {
         return .2126 * LINEAR[red(color)] + .7152 * LINEAR[green(color)] + .0722 * LINEAR[blue(color)];
     }

@@ -9,6 +9,8 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOverlay;
 import android.view.ViewTreeObserver;
 
 import java.lang.ref.WeakReference;
@@ -16,15 +18,19 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Draws a small, non-interactive capacity-retention badge over the player overflow anchor.
+ * Draws a small, non-interactive download badge next to the player overflow anchor while the
+ * currently playing track is cached and preferred by the retention policy.
  *
  * <p>The badge is an overlay drawable, so it never changes the anchor's own drawable,
- * visibility, click listener, accessibility properties or the parent layout. It only
- * becomes visible while the native cache retention signal confirms the current track.
+ * visibility, layout params, children, click listener, accessibility properties or the parent
+ * layout. It is added to the parent's {@link ViewOverlay} (or the anchor's own overlay as a
+ * fallback) and the exact overlay it was added to is tracked so it is always removed again.
  */
 final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
         View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
     private static final long POLL_MS = 750L;
+    /** Badge edge in dp: the LTR bounds are anchor.left - 10dp .. anchor.left + 8dp. */
+    private static final int BADGE_DP = 18;
     private static final Map<View, WeakReference<OverflowCacheBadge>> badges = new WeakHashMap<>();
 
     private final View anchor;
@@ -34,6 +40,10 @@ final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
     private boolean scheduled;
     private boolean overlayAdded;
     private ViewTreeObserver observer;
+    /** Parent whose overlay currently owns {@link #drawable}, or {@code null} for the fallback. */
+    private ViewGroup overlayOwner;
+    /** The exact overlay {@link #drawable} was added to; null while hidden. */
+    private ViewOverlay activeOverlay;
 
     private OverflowCacheBadge(View anchor) {
         this.anchor = anchor;
@@ -140,7 +150,7 @@ final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
     }
 
     @Override public boolean onPreDraw() {
-        // Covers layout-direction changes and resumes polling after the player window reappears.
+        // Covers layout-direction changes, parent changes and player window reappearance.
         if (anchor.isAttachedToWindow()) {
             try {
                 updateBounds();
@@ -152,24 +162,40 @@ final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
         return true;
     }
 
+    /**
+     * Keeps the icon visible for the entire time a retained, cached track plays. The 5s
+     * eviction-confirmation window is only one of the retention probes, never the sole one.
+     */
     private void refreshEvidence() {
-        if (!shown() || !currentTrackSpared()) {
+        if (!shown() || !currentTrackRetained()) {
             hideBadge();
             return;
         }
-        if (!overlayAdded) {
-            try {
-                anchor.getOverlay().add(drawable);
-                overlayAdded = true;
-            } catch (RuntimeException ignored) {
-                overlayAdded = false;
-            }
+        ViewGroup parent = anchor.getParent() instanceof ViewGroup
+                ? (ViewGroup) anchor.getParent() : null;
+        ViewOverlay target = parent != null ? parent.getOverlay() : anchor.getOverlay();
+        if (overlayAdded && activeOverlay == target) {
+            updateBounds();
+            return;
         }
+        // The parent (and therefore its overlay) can change or the view can be recycled.
+        hideBadge();
+        try {
+            target.add(drawable);
+            overlayOwner = parent;
+            activeOverlay = target;
+            overlayAdded = true;
+        } catch (RuntimeException ignored) {
+            overlayOwner = null;
+            activeOverlay = null;
+            overlayAdded = false;
+        }
+        updateBounds();
     }
 
-    private static boolean currentTrackSpared() {
+    private static boolean currentTrackRetained() {
         try {
-            return NativeCacheRetention.currentTrackSpared();
+            return NativeCacheRetention.currentTrackRetained();
         } catch (RuntimeException | LinkageError ignored) {
             return false;
         }
@@ -178,26 +204,74 @@ final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
     private void updateBounds() {
         int width = anchor.getWidth();
         int height = anchor.getHeight();
-        int margin = dp(1);
-        int badgeWidth = dp(12);
-        int badgeHeight = dp(9);
         if (width <= 0 || height <= 0) {
             hideBadge();
             return;
         }
-        badgeWidth = Math.min(badgeWidth, Math.max(0, width - 2 * margin));
-        badgeHeight = Math.min(badgeHeight, Math.max(0, height - 2 * margin));
-        if (badgeWidth <= 0 || badgeHeight <= 0) {
+        ViewGroup parent = overlayAdded ? overlayOwner : null;
+        int left;
+        int top;
+        int right;
+        int bottom;
+        if (parent != null) {
+            // Parent coordinates: the 24dp gap left of the centered three-dot glyph.
+            int badgeWidth = dp(BADGE_DP);
+            int parentWidth = parent.getWidth();
+            boolean rtl = anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            if (rtl) {
+                left = anchor.getRight() - dp(8);
+                right = left + badgeWidth;
+            } else {
+                left = anchor.getLeft() - dp(10);
+                right = left + badgeWidth;
+            }
+            if (parentWidth > 0) {
+                if (left < 0) {
+                    right -= left;
+                    left = 0;
+                }
+                if (right > parentWidth) {
+                    left -= right - parentWidth;
+                    right = parentWidth;
+                    if (left < 0) left = 0;
+                }
+            }
+            // The badge is vertically centered on the 48dp anchor, so it always fits its slot.
+            top = anchor.getTop() + (height - dp(BADGE_DP)) / 2;
+            bottom = top + dp(BADGE_DP);
+            int parentHeight = parent.getHeight();
+            if (parentHeight > 0) {
+                if (top < 0) {
+                    bottom -= top;
+                    top = 0;
+                }
+                if (bottom > parentHeight) {
+                    top -= bottom - parentHeight;
+                    bottom = parentHeight;
+                    if (top < 0) top = 0;
+                }
+            }
+        } else {
+            // Fallback: the anchor's own overlay draws in anchor-local coordinates.
+            int size = Math.min(dp(BADGE_DP), Math.max(0, Math.min(width - 2 * dp(2), height)));
+            if (size <= 0) {
+                hideBadge();
+                return;
+            }
+            boolean rtl = anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+            left = rtl ? width - dp(2) - size : dp(2);
+            right = left + size;
+            top = Math.max(0, (height - size) / 2);
+            bottom = top + size;
+        }
+        if (right <= left || bottom <= top) {
             hideBadge();
             return;
         }
-        boolean rtl = anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        int left = rtl ? margin : width - margin - badgeWidth;
-        int top = margin;
         Rect current = drawable.getBounds();
         if (current.left == left && current.top == top
-                && current.right == left + badgeWidth && current.bottom == top + badgeHeight) return;
-        drawable.setBounds(left, top, left + badgeWidth, top + badgeHeight);
+                && current.right == right && current.bottom == bottom) return;
+        drawable.setBounds(left, top, right, bottom);
         drawable.invalidateSelf();
     }
 
@@ -205,30 +279,47 @@ final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
         return Math.round(value * anchor.getResources().getDisplayMetrics().density);
     }
 
+    /** Removes the drawable from the exact overlay it was added to, even after a parent change. */
     private void hideBadge() {
-        if (!overlayAdded) return;
+        ViewOverlay overlay = activeOverlay;
+        boolean added = overlayAdded;
+        activeOverlay = null;
+        overlayOwner = null;
         overlayAdded = false;
+        if (!added || overlay == null) return;
         try {
-            anchor.getOverlay().remove(drawable);
+            overlay.remove(drawable);
         } catch (RuntimeException ignored) {
             // The overlay may already be detached; the drawable reference is dropped locally.
         }
     }
 
-    /** A white rounded badge with a dark downward arrow, readable on either player theme. */
+    /**
+     * A high-contrast Canvas-drawn Material download icon: a white arrow dropping into a tray,
+     * backed by a subtle dark translucent pill so it stays readable on light or dark artwork.
+     */
     private static final class BadgeDrawable extends Drawable {
-        private final Paint background = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint arrowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private static final int HALO = 0x77000000;
+        private static final int OUTLINE = 0x66FFFFFF;
+        private static final int GLYPH = Color.WHITE;
+
+        private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tray = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
 
         BadgeDrawable() {
-            background.setStyle(Paint.Style.FILL);
-            background.setColor(Color.WHITE);
-            border.setStyle(Paint.Style.STROKE);
-            border.setColor(0x99000000);
-            arrowPaint.setStyle(Paint.Style.FILL);
-            arrowPaint.setColor(Color.BLACK);
+            halo.setStyle(Paint.Style.FILL);
+            halo.setColor(HALO);
+            outline.setStyle(Paint.Style.STROKE);
+            outline.setColor(OUTLINE);
+            glyph.setStyle(Paint.Style.FILL);
+            glyph.setColor(GLYPH);
+            tray.setStyle(Paint.Style.STROKE);
+            tray.setColor(GLYPH);
+            tray.setStrokeCap(Paint.Cap.ROUND);
+            tray.setStrokeJoin(Paint.Join.ROUND);
         }
 
         @Override public void draw(Canvas canvas) {
@@ -236,38 +327,59 @@ final class OverflowCacheBadge implements Runnable, View.OnLayoutChangeListener,
             int width = bounds.width();
             int height = bounds.height();
             if (width <= 0 || height <= 0) return;
-            float radius = Math.max(1f, Math.min(width, height) * 0.25f);
-            border.setStrokeWidth(Math.max(1f, Math.min(width, height) * 0.08f));
+            final float size = Math.min(width, height);
+            final float radius = size * 0.24f;
+            // Subtle dark halo plus a light rim: readable over both light and dark artwork.
             canvas.drawRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
-                    radius, radius, background);
-            float inset = border.getStrokeWidth() / 2f;
+                    radius, radius, halo);
+            float inset = Math.max(1f, size * 0.05f) / 2f;
+            outline.setStrokeWidth(Math.max(1f, size * 0.05f));
             canvas.drawRoundRect(bounds.left + inset, bounds.top + inset,
-                    bounds.right - inset, bounds.bottom - inset, radius, radius, border);
+                    bounds.right - inset, bounds.bottom - inset, radius, radius, outline);
 
-            float left = bounds.left + width * 0.30f;
-            float right = bounds.left + width * 0.70f;
-            float top = bounds.top + height * 0.34f;
-            float bottom = bounds.top + height * 0.68f;
-            float center = bounds.left + width * 0.50f;
+            final float cx = bounds.left + width * 0.5f;
+            final float stemTop = bounds.top + height * 0.22f;
+            final float stemBottom = bounds.top + height * 0.51f;
+            final float stemHalf = width * 0.055f;
+            final float headHalf = width * 0.20f;
+            final float headBottom = bounds.top + height * 0.64f;
+
+            // Downward arrow: a short stem with a solid triangular head.
+            canvas.drawRect(cx - stemHalf, stemTop, cx + stemHalf, stemBottom, glyph);
             arrow.reset();
-            arrow.moveTo(left, top);
-            arrow.lineTo(right, top);
-            arrow.lineTo(center, bottom);
+            arrow.moveTo(cx - headHalf, stemBottom - height * 0.02f);
+            arrow.lineTo(cx, headBottom);
+            arrow.lineTo(cx + headHalf, stemBottom - height * 0.02f);
             arrow.close();
-            canvas.drawPath(arrow, arrowPaint);
+            canvas.drawPath(arrow, glyph);
+
+            // Tray bracket: a U-shaped receptacle the arrow drops into.
+            tray.setStrokeWidth(Math.max(1f, size * 0.075f));
+            float trayLeft = bounds.left + width * 0.21f;
+            float trayRight = bounds.right - width * 0.21f;
+            float trayTop = bounds.top + height * 0.66f;
+            float trayBottom = bounds.top + height * 0.80f;
+            arrow.reset();
+            arrow.moveTo(trayLeft, trayTop);
+            arrow.lineTo(trayLeft, trayBottom);
+            arrow.lineTo(trayRight, trayBottom);
+            arrow.lineTo(trayRight, trayTop);
+            canvas.drawPath(arrow, tray);
         }
 
         @Override public void setAlpha(int alpha) {
-            background.setAlpha(alpha);
-            border.setAlpha(alpha);
-            arrowPaint.setAlpha(alpha);
+            halo.setAlpha(alpha);
+            outline.setAlpha(alpha);
+            glyph.setAlpha(alpha);
+            tray.setAlpha(alpha);
             invalidateSelf();
         }
 
         @Override public void setColorFilter(ColorFilter colorFilter) {
-            background.setColorFilter(colorFilter);
-            border.setColorFilter(colorFilter);
-            arrowPaint.setColorFilter(colorFilter);
+            halo.setColorFilter(colorFilter);
+            outline.setColorFilter(colorFilter);
+            glyph.setColorFilter(colorFilter);
+            tray.setColorFilter(colorFilter);
             invalidateSelf();
         }
 

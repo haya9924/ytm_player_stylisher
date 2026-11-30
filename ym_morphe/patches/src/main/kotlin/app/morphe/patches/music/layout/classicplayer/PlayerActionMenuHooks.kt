@@ -8,7 +8,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstructio
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
-import java.util.logging.Logger
 
 private const val CLICK = "Landroid/view/View\$OnClickListener;"
 private val overflowSetup = listOf(
@@ -46,10 +45,8 @@ internal fun installPlayerActionMenuHook() {
             Pair(method, Triple(index + overflowSetup.lastIndex, view, listener))
         }
     }
-    val target = targets.singleOrNull()
-    if (target == null) {
-        Logger.getLogger("ym_morphe").warning("Player action menu: overflow registration not unique; leaving it untouched")
-        return
+    val target = checkNotNull(targets.singleOrNull()) {
+        "Player action menu: expected one overflow registration, found ${targets.size}"
     }
     val (method, registers) = target
     val (index, view, listener) = registers

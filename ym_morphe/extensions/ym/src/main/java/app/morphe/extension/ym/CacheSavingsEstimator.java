@@ -84,6 +84,10 @@ final class CacheSavingsEstimator {
         final boolean usedObservedHistory;
         final boolean lowStorageWarning;
         final boolean budgetTightForProtectedWarning;
+        /** Estimated monthly audio traffic without any caching; always >= monthlyTotalSavedBytes. */
+        final long monthlyBaselineBytes;
+        /** Plain-LRU savings at the chosen budget, before the retention bonus. */
+        final long monthlyPlainLruSavedBytes;
 
         Estimate(long effectiveBudgetBytes, long standardBudgetBytes, long avgTrackBytes,
                 int capacityTracks, long effectiveListenSeconds, int recordedTrackCount,
@@ -91,7 +95,8 @@ final class CacheSavingsEstimator {
                 long monthlyStandardSavedBytes, long monthlyTotalSavedBytes,
                 long monthlyRetentionBonusBytes, long monthlyDeltaVsStandardBytes,
                 boolean usedObservedHistory, boolean lowStorageWarning,
-                boolean budgetTightForProtectedWarning) {
+                boolean budgetTightForProtectedWarning, long monthlyBaselineBytes,
+                long monthlyPlainLruSavedBytes) {
             this.effectiveBudgetBytes = effectiveBudgetBytes;
             this.standardBudgetBytes = standardBudgetBytes;
             this.avgTrackBytes = avgTrackBytes;
@@ -107,6 +112,8 @@ final class CacheSavingsEstimator {
             this.usedObservedHistory = usedObservedHistory;
             this.lowStorageWarning = lowStorageWarning;
             this.budgetTightForProtectedWarning = budgetTightForProtectedWarning;
+            this.monthlyBaselineBytes = monthlyBaselineBytes;
+            this.monthlyPlainLruSavedBytes = monthlyPlainLruSavedBytes;
         }
     }
 
@@ -198,6 +205,10 @@ final class CacheSavingsEstimator {
         }
         long monthlyTotalSavedBytes = plainLruAtChosenBudget + monthlyRetentionBonusBytes;
         long monthlyDeltaVsStandardBytes = monthlyTotalSavedBytes - monthlyStandardSavedBytes;
+        // Modelled monthly audio traffic if nothing were cached. Guarded against a larger
+        // retention claim so the chart's "remaining traffic" segment can never go negative.
+        long monthlyBaselineBytes = Math.max(monthlyTotalSavedBytes,
+                Math.round(monthlyTotalPlays * avgTrackBytes));
 
         long effectiveListenSeconds = Math.max(1L, Math.round(Math.min((double) criteria.seconds,
                 REFERENCE_TRACK_SECONDS * criteria.percent / 100.0)));
@@ -210,7 +221,8 @@ final class CacheSavingsEstimator {
                 effectiveListenSeconds, recordedTrackCount, recordedQualifyingCount,
                 estimatedProtectedTracks, monthlyStandardSavedBytes, monthlyTotalSavedBytes,
                 monthlyRetentionBonusBytes, monthlyDeltaVsStandardBytes, usedObservedHistory,
-                lowStorageWarning, budgetTightForProtectedWarning);
+                lowStorageWarning, budgetTightForProtectedWarning, monthlyBaselineBytes,
+                plainLruAtChosenBudget);
     }
 
     /** Budget validation matching {@code CacheRetentionPreferences.isValidBudgetMiB}. */

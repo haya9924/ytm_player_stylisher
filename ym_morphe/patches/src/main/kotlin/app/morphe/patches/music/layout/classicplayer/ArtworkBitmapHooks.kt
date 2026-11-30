@@ -30,10 +30,13 @@ internal fun installArtworkBitmapHooks() {
     check(metadata.implementation!!.registerCount == 4 && metadata.implementation!!.instructions.first().opcode == Opcode.INVOKE_STATIC)
     metadata.addInstruction(1, "invoke-static {p0, p1, p2}, $THEME->onPlaybackArtwork(Ljava/lang/Object;$BITMAP$BITMAP)V")
 
-    val full = Fingerprint(definingClass = "Lngy;", name = "x", returnType = "V", parameters = listOf(BITMAP),
+    // Morphe's Jam patch renames Lngy;->x to patch_jamLocalArtwork and wraps it;
+    // match by the unique AutoCropImageView->setImageBitmap call so both original and Jam-patched APKs resolve.
+    val full = Fingerprint(definingClass = "Lngy;", returnType = "V", parameters = listOf(BITMAP),
         filters = listOf(methodCall(definingClass = "Lcom/google/android/apps/youtube/music/ui/image/AutoCropImageView;",
             name = "setImageBitmap", parameters = listOf(BITMAP), returnType = "V")),
     ).method
+    check(full.name == "x" || full.name == "patch_jamLocalArtwork") { "Unexpected artwork setter: ${full.name}" }
     check(full.implementation!!.registerCount == 3 && full.implementation!!.instructions.first().opcode == Opcode.IF_NEZ)
     full.addInstruction(0, "invoke-static {p1}, $THEME->onPlayerArtwork($BITMAP)V")
 }

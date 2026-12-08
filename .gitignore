@@ -5,6 +5,8 @@
 /morphe-patches-library/
 /research/
 /output/
+/.gradle-home/
+/.tmpwork/
 /crash_*
 /作業状況.md
 /tests/check_classic_resources.py

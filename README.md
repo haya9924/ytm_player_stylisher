@@ -91,3 +91,22 @@ APK、解析したアプリのコード、クラッシュログ、SDK・ツー�
 ## ライセンス
 
 初期リポジトリの [MIT LICENSE](LICENSE) は維持しています。Morphe ベースのパッチプロジェクトには [`ym_morphe/LICENSE`](ym_morphe/LICENSE)（GPLv3）と [`ym_morphe/NOTICE`](ym_morphe/NOTICE) が適用されます。Gradle Wrapper などの第三者コンポーネントには各提供元のライセンスが適用されます。
+
+## パッチバンドル（GitHub Actions の artifact）
+
+`Patch artifact` ワークフロー（`.github/workflows/patch-artifact.yml`）は push 時と手動実行時に次を artifact として公開します。
+
+- `ym_morphe-<version>-<sha>`: このプロジェクトのバンドル（`patches-<version>.mpp`）
+- `ym_morphe-<version>-<sha>-official-merged`: 公式 Morphe Patches のバンドルと統合した単一 `.mpp`
+
+統合バンドルは `scripts/merge_patch_bundles.py` が作ります。公式バンドルを土台に、このプロジェクト固有のエントリだけを追加し、`classes.dex` は両方のクラスから d8 で作り直します（2つの dex をそのまま結合すると重複クラスで失敗するため）。公式側と同名のクラスは新しい側（`ym_morphe`）を採用します。生成後は dex と `extensions/ym.mpe`、両方のパッチクラスが入っていること、クラス数が公式より増えていることを検証します。
+
+ワークフローは公式リリース資産をタグ固定で取得します（`vars.OFFICIAL_BUNDLE_TAG` で変更可、`vars.OFFICIAL_BUNDLE_SHA256` を設定すると digest も検証）。ローカルで同じ統合バンドルを作るには:
+
+```bash
+python3 scripts/merge_patch_bundles.py \
+  --base morphe-patches/patches/build/libs/patches-2.1.0.mpp \
+  --extra ym_morphe/patches/build/libs/patches-1.6.2.mpp \
+  --output output/ym_morphe-merged-official.mpp \
+  --d8 tools/android-sdk/build-tools/36.0.0/d8
+```

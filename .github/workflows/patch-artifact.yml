@@ -26,6 +26,26 @@ jobs:
         with:
           persist-credentials: false
 
+      # The official bundle is merged with this project's bundle so a single file carries both
+      # patch sets. The tag is pinned; set vars.OFFICIAL_BUNDLE_SHA256 to also verify the digest.
+      - name: Download the official patch bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${OFFICIAL_BUNDLE_TAG:-v2.1.0}"
+          mkdir -p official-bundle
+          curl -fsSL --retry 3 -o "official-bundle/patches-${tag#v}.mpp" \
+            "https://github.com/MorpheApp/patches/releases/download/${tag}/patches-${tag#v}.mpp"
+          if [ -n "${OFFICIAL_BUNDLE_SHA256:-}" ]; then
+            printf '%s  %s\n' "$OFFICIAL_BUNDLE_SHA256" "official-bundle/patches-${tag#v}.mpp" | sha256sum -c -
+          else
+            echo "::notice::OFFICIAL_BUNDLE_SHA256 is not set; the download is not digest-verified"
+          fi
+          unzip -tq "official-bundle/patches-${tag#v}.mpp"
+        env:
+          OFFICIAL_BUNDLE_TAG: ${{ vars.OFFICIAL_BUNDLE_TAG }}
+          OFFICIAL_BUNDLE_SHA256: ${{ vars.OFFICIAL_BUNDLE_SHA256 }}
+
       - name: Checkout morphe-patcher
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -228,10 +248,70 @@ jobs:
           echo "Artifact: ${artifact_name}"
           echo "Bundle:   ${staging}/${bundle_name}"
 
+      - name: Merge the official and ym_morphe bundles
+        id: merged
+        shell: bash
+        run: |
+          set -euo pipefail
+          d8="${ANDROID_HOME}/build-tools/36.0.0/d8"
+          if [ ! -x "$d8" ]; then
+            echo "::error::missing d8 at $d8"
+            exit 1
+          fi
+          official="$(find official-bundle -maxdepth 1 -name 'patches-*.mpp' | sort | head -n 1)"
+          if [ -z "$official" ]; then
+            echo "::error::official bundle not found"
+            exit 1
+          fi
+          merged_dir="${RUNNER_TEMP}/patch-artifact-merged"
+          rm -rf "$merged_dir"
+          mkdir -p "$merged_dir"
+          merged="${merged_dir}/patches-${{ steps.bundle.outputs.version }}-with-official.mpp"
+          python3 scripts/merge_patch_bundles.py \
+            --base "$official" \
+            --extra "${{ steps.bundle.outputs.mpp-path }}" \
+            --output "$merged" \
+            --d8 "$d8"
+
+          # The single file must stay loadable: a dex, the extension, and the classes of both
+          # patch sets, with more classes than the official bundle alone.
+          unzip -tq "$merged"
+          entries="$(unzip -Z1 "$merged")"
+          for required in classes.dex extensions/ym.mpe; do
+            if ! grep -qxF "$required" <<< "$entries"; then
+              echo "::error::Merged bundle is missing $required"
+              exit 1
+            fi
+          done
+          for required in \
+              app/morphe/patches/music/layout/classicplayer/ClassicPlayerPatchKt.class \
+              app/morphe/patches/all/misc/crashlog/CrashLogPatchKt.class; do
+            if ! grep -qxF "$required" <<< "$entries"; then
+              echo "::error::Merged bundle is missing $required"
+              exit 1
+            fi
+          done
+          official_classes="$(grep -cE '\.class$' <<< "$(unzip -Z1 "$official")" || true)"
+          merged_classes="$(grep -cE '\.class$' <<< "$entries" || true)"
+          if [ "$merged_classes" -le "$official_classes" ]; then
+            echo "::error::Merged bundle has ${merged_classes} classes, official has ${official_classes}"
+            exit 1
+          fi
+          echo "Classes: official ${official_classes} -> merged ${merged_classes}"
+          echo "merged-path=${merged}" >> "$GITHUB_OUTPUT"
+
       - name: Upload patch bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.bundle.outputs.artifact-name }}
           path: ${{ steps.bundle.outputs.mpp-path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload merged patch bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.bundle.outputs.artifact-name }}-official-merged
+          path: ${{ steps.merged.outputs.merged-path }}
           if-no-files-found: error
           retention-days: 30

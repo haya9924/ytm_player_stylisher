@@ -34,7 +34,8 @@ with zipfile.ZipFile(bandle) as z:
 with zipfile.ZipFile(patched_apk) as z:
     dex = [n for n in z.namelist() if n.endswith(".dex")]
     data = [z.read(n) for n in dex]
-    for name in (b"ArtworkGradientView", b"GradientSettingsActivity", b"AudioVideoPill"):
+    for name in (b"ArtworkGradientView", b"GradientSettingsActivity", b"AudioVideoPill",
+                 b"CacheSavedIndicator", b"NativeCacheRetention"):
         assert any(b"Lapp/morphe/extension/ym/" + name + b";" in content for content in data), name
 
 print("OK: standalone bundle contains only ym_morphe, and injected extension is present")

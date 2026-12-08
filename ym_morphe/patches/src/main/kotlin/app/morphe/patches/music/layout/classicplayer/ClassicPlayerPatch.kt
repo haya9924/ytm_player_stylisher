@@ -62,6 +62,14 @@ val classicPlayerPatch = patch(
         description = "曲別の再生記録が必要です。標準キャッシュの容量不足時だけ削除候補を調整します。",
     )
 
+    val cacheSavedIndicator by booleanOption(
+        key = "cacheSavedIndicator",
+        default = false,
+        title = "保存済みキャッシュのアイコンを表示（実験的）",
+        description = "優先保持で実際にキャッシュに残っている曲だけ、右上に保存済みの印を表示します。" +
+            "保持が始まった直後は数回点滅します。オフライン保存や通信量の削減を示すものではありません。",
+    )
+
     val sharedCacheSupplierProbe by booleanOption(
         key = "sharedCacheSupplierProbe",
         default = false,
@@ -109,6 +117,13 @@ val classicPlayerPatch = patch(
             }
             if ((experimentalRecording == true && capacityRetention == true) || capMiB > 0) {
                 installCacheBudgetHook(capMiB)
+            }
+            check(cacheSavedIndicator != true || (experimentalRecording == true && capacityRetention == true)) {
+                "Cache-saved indicator requires scoped playback recording and native cache retention"
+            }
+            if (cacheSavedIndicator == true) {
+                enableRetentionHint()
+                installCacheSavedIndicatorHook()
             }
         }
         installPlaybackPriorityHooks()

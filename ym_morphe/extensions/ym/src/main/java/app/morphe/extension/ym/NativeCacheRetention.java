@@ -208,6 +208,8 @@ public final class NativeCacheRetention {
         activePolicy = null;
         spared = null;
         qualified.clear();
+        qualifiedFirst.clear();
+        answers.set(Answers.EMPTY);
         qualifiedAccount = null;
         scopedAccount = null;
         persisted = null;
@@ -279,6 +281,8 @@ public final class NativeCacheRetention {
             if (scopedAccount != null && !scopedAccount.equals(account)) return;
             if (qualifiedAccount != null && !qualifiedAccount.equals(account)) return;
             qualifiedAccount = account;
+            Long previousFirst = qualifiedFirst.get(track);
+            if (previousFirst == null) qualifiedFirst.put(track, now);
             qualified.remove(track);
             qualified.put(track, now);
             while (qualified.size() > MAX_TRACKS) qualified.remove(qualified.keySet().iterator().next());
@@ -317,6 +321,21 @@ public final class NativeCacheRetention {
         report(qualifiedReports, "capacity preference restored");
     }
 
+    /**
+     * True when the entry the cache just returned holds audio only, the only shape the capacity
+     * preference ever spares. Reads the maps the cache has already loaded; never reads the cache.
+     */
+    private static boolean audioOnlyEntry(Fields fields, Object backend, String key) {
+        try {
+            Map<?, ?> auxiliary = (Map<?, ?>) fields.auxiliary.get(backend);
+            Map<?, ?> entries = (Map<?, ?>) fields.entries.get(backend);
+            return auxiliary != null && auxiliary.isEmpty() && entries != null
+                    && fields.audioOnly(entries, key);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return false;
+        }
+    }
+
     /** The native lookup has already produced a cached span; does not read it again. */
     public static void cachedLookup(Object backend, Object decodedKey) {
         Backend currentBackend = observedBackend;
@@ -329,6 +348,7 @@ public final class NativeCacheRetention {
             Fields fields = currentBackend.fields;
             if (decodedKey.getClass() != fields.keyClass) return;
             String key = (String) fields.keyId.get(decodedKey);
+            recordAnswer(currentBackend, key, audioOnlyEntry(fields, backend, key));
             Spared hit = spared;
             if (hit != null && hit.accountEpoch == epoch && hit.backendEpoch == currentBackend.epoch
                     && hit.backend.get() == backend
@@ -373,6 +393,31 @@ public final class NativeCacheRetention {
         if (!backendIsCurrent(observedBackend, decision.backend.get())) return;
         spared = decision;
         sessionSparedCount.incrementAndGet();
+    }
+
+    /**
+     * The native capacity path has removed {@code victim}. The pending spare is published as usual,
+     * and the removed document stops counting as an answer immediately instead of waiting for the
+     * window to expire.
+     */
+    public static void capacityVictimRemoved(Object victim) {
+        try {
+            capacityVictimRemoved();
+            if (!(victim instanceof String)) return;
+            String removed = (String) victim;
+            Spared hit = spared;
+            if (hit != null && hit.track.equals(removed)) spared = null;
+            long epoch = backendEpoch;
+            while (true) {
+                Answers current = answers.get();
+                if (current.epoch != epoch) return;
+                Answers next = current.without(removed);
+                if (next == null) return;
+                if (answers.compareAndSet(current, next)) return;
+            }
+        } catch (RuntimeException ignored) {
+            // Runs inside the native eviction call; the mark must never disturb it.
+        }
     }
 
     private static String choose(Object backend, LinkedHashSet<?> nativeOrder, String original, boolean apply) {
@@ -552,6 +597,238 @@ public final class NativeCacheRetention {
             if (since != null && now >= since && now - since < MAX_AGE_MS) return true;
             return persisted != null && !persisted.trackKeys.isEmpty()
                     && persisted.prefers(account, track);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Retention hint: what the on-screen mark may claim.
+    //
+    // The mark is stricter than the policy itself: it needs the account-qualified preference, a
+    // recent answer from the cache the player is using, and that the answer was of an audio-only
+    // entry, which is the only shape the capacity preference ever spares. One packed value keeps
+    // the classification and the blink token in a single reading.
+    // ---------------------------------------------------------------------------------------
+
+    /** How long a native cached answer for the current track stays usable for the mark. */
+    public static final long PRESENCE_TTL_MS = 60_000L;
+    /** How long a track that has just become retained draws attention to itself. */
+    public static final long RETENTION_BLINK_WINDOW_MS = 5_000L;
+
+    /** Retention cannot be claimed at all: the mark is off, or no cache is observed. */
+    public static final int RETENTION_INACTIVE = 10;
+    /** The cache is observed, but this track is not preferred for the playing account. */
+    public static final int RETENTION_NOT_QUALIFIED = 11;
+    /** Preferred, but the cache has not recently answered for it, or evicted it. */
+    public static final int RETENTION_NOT_CACHED = 12;
+    /** Preferred and answered, but not as an audio-only entry, so it is never spared. */
+    public static final int RETENTION_INELIGIBLE = 13;
+    /** The track is held in the cache by this patch's capacity preference. */
+    public static final int RETENTION_ACTIVE = 14;
+    /** As {@link #RETENTION_ACTIVE}, but retention only just started, so the mark may blink. */
+    public static final int RETENTION_JUST_STARTED = 15;
+
+    private static final int HINT_STATE_MASK = 0xF;
+    private static final int HINT_TOKEN_SHIFT = 4;
+    private static final int MAX_ANSWERS = 64;
+
+    /** Set only by builds that installed the mark; an observe-only build never claims retention. */
+    private static volatile boolean hintEnabled;
+    private static final AtomicLong nextHintToken = new AtomicLong();
+    /** When each document was answered from the observed cache, and when that answer became usable. */
+    private static final java.util.concurrent.atomic.AtomicReference<Answers> answers =
+            new java.util.concurrent.atomic.AtomicReference<>(Answers.EMPTY);
+    /** When each qualified track first became preferred, guarded by {@link #POLICY_LOCK}. */
+    private static final LinkedHashMap<String, Long> qualifiedFirst = new LinkedHashMap<>();
+
+    /** Called once at startup, only by the build that installed the mark. */
+    public static void enableRetentionHint() {
+        hintEnabled = true;
+    }
+
+    /** Cheap gate for the mark's slow poll: can a retained track exist right now? */
+    public static boolean retentionPossible() {
+        Policy policy = activePolicy;
+        return hintEnabled && retentionEnabled && observedBackend != null && policy != null
+                && !policy.preferred.isEmpty();
+    }
+
+    /** The classification and its blink token, read as one packed value. */
+    public static long retentionSnapshot() {
+        return retentionEvaluation();
+    }
+
+    public static int snapshotState(long packed) {
+        return (int) (packed & HINT_STATE_MASK);
+    }
+
+    public static long snapshotToken(long packed) {
+        return packed >>> HINT_TOKEN_SHIFT;
+    }
+
+    public static int retentionState() {
+        return snapshotState(retentionEvaluation());
+    }
+
+    public static long retentionStartToken() {
+        return snapshotToken(retentionEvaluation());
+    }
+
+    private static long packHint(int state, long token) {
+        return (token << HINT_TOKEN_SHIFT) | (state & HINT_STATE_MASK);
+    }
+
+    private static long retentionEvaluation() {
+        if (!hintEnabled || !retentionEnabled) return packHint(RETENTION_INACTIVE, 0L);
+        Backend backend = observedBackend;
+        if (backend == null) return packHint(RETENTION_INACTIVE, 0L);
+        Policy policy = activePolicy;
+        // A cache is observed but nothing has qualified for this account yet.
+        if (policy == null) return packHint(RETENTION_NOT_QUALIFIED, 0L);
+        String track = currentTrack;
+        String account = currentAccount;
+        if (track == null || account == null || !policy.account.equals(account)) {
+            return packHint(RETENTION_NOT_QUALIFIED, 0L);
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (policy.accountEpoch != accountEpoch) return packHint(RETENTION_NOT_QUALIFIED, 0L);
+        if (!policy.prefers(track, now)) return packHint(RETENTION_NOT_QUALIFIED, 0L);
+        Answers current = answers.get();
+        if (current.epoch != backend.epoch) return packHint(RETENTION_NOT_CACHED, 0L);
+        int index = current.indexOf(track);
+        if (index < 0) return packHint(RETENTION_NOT_CACHED, 0L);
+        long age = now - current.lastAt[index];
+        if (age < 0 || age >= PRESENCE_TTL_MS) return packHint(RETENTION_NOT_CACHED, 0L);
+        if (!current.audioOnly[index]) return packHint(RETENTION_INELIGIBLE, 0L);
+        long token = current.tokens[index];
+        long startedAt = current.startedAt[index];
+        if (token <= 0L || startedAt < 0L || now < startedAt) {
+            return packHint(RETENTION_NOT_CACHED, 0L);
+        }
+        int state = now - startedAt < RETENTION_BLINK_WINDOW_MS
+                ? RETENTION_JUST_STARTED : RETENTION_ACTIVE;
+        return packHint(state, token);
+    }
+
+    /**
+     * Records the answer the native cache just produced for {@code key}. An audio-only answer keeps
+     * the time retention can be measured from; the start itself is only ever recorded once.
+     */
+    private static void recordAnswer(Backend backend, String key, boolean audioOnly) {
+        if (!hintEnabled || backend == null || key == null) return;
+        long now = SystemClock.elapsedRealtime();
+        while (true) {
+            Answers current = answers.get();
+            long epoch = backend.epoch;
+            Answers base = current.epoch == epoch ? current : Answers.empty(epoch);
+            Policy policy = activePolicy;
+            boolean preferred = policy != null && policy.prefers(key, now);
+            Long first = qualifiedFirst.get(key);
+            long qualifiedAt = first == null ? -1L : first;
+            int index = base.indexOf(key);
+            boolean continuous = preferred && audioOnly && index >= 0 && qualifiedAt >= 0L
+                    && (qualifiedAt <= base.startedAt[index]
+                        || qualifiedAt - base.startedAt[index] < PRESENCE_TTL_MS);
+            long token = audioOnly && preferred && !continuous
+                    ? nextHintToken.incrementAndGet() : 0L;
+            Answers next = base.answered(key, now, audioOnly, preferred, token, MAX_ANSWERS);
+            if (next == null) return;
+            if (answers.compareAndSet(current, next)) return;
+        }
+    }
+
+    /** Immutable per-document answer table of one observed backend epoch. */
+    private static final class Answers {
+        static final Answers EMPTY = new Answers(-1L, new String[0], new long[0], new long[0],
+                new boolean[0], new long[0]);
+
+        final long epoch;
+        final String[] tracks;
+        final long[] lastAt;
+        final long[] startedAt;
+        final boolean[] audioOnly;
+        final long[] tokens;
+
+        Answers(long epoch, String[] tracks, long[] lastAt, long[] startedAt, boolean[] audioOnly,
+                long[] tokens) {
+            this.epoch = epoch;
+            this.tracks = tracks;
+            this.lastAt = lastAt;
+            this.startedAt = startedAt;
+            this.audioOnly = audioOnly;
+            this.tokens = tokens;
+        }
+
+        static Answers empty(long epoch) {
+            return new Answers(epoch, new String[0], new long[0], new long[0], new boolean[0],
+                    new long[0]);
+        }
+
+        int indexOf(String track) {
+            for (int i = 0; i < tracks.length; i++) if (tracks[i].equals(track)) return i;
+            return -1;
+        }
+
+        /** The table with {@code track} answered now, or null when nothing can have changed. */
+        Answers answered(String track, long now, boolean audio, boolean preferred, long token,
+                int max) {
+            int index = indexOf(track);
+            if (index >= 0) {
+                long[] nextLast = lastAt.clone();
+                nextLast[index] = now;
+                boolean[] nextAudio = audioOnly.clone();
+                nextAudio[index] = audio;
+                long[] nextStarted = startedAt.clone();
+                long[] nextTokens = tokens.clone();
+                if (audio && preferred && token > 0L) {
+                    nextStarted[index] = now;
+                    nextTokens[index] = token;
+                } else if (audio && !preferred) {
+                    // Not retained yet: keep the time the answer can be measured from, no token.
+                    nextStarted[index] = now;
+                }
+                return new Answers(epoch, tracks, nextLast, nextStarted, nextAudio, nextTokens);
+            }
+            if (!audio) return new Answers(epoch, tracks, lastAt, startedAt, audioOnly, tokens);
+            int keep = Math.min(tracks.length, max - 1);
+            String[] nextTracks = new String[keep + 1];
+            long[] nextLast = new long[keep + 1];
+            long[] nextStarted = new long[keep + 1];
+            boolean[] nextAudio = new boolean[keep + 1];
+            long[] nextTokens = new long[keep + 1];
+            nextTracks[0] = track;
+            nextLast[0] = now;
+            nextStarted[0] = now;
+            nextAudio[0] = true;
+            nextTokens[0] = token;
+            System.arraycopy(tracks, 0, nextTracks, 1, keep);
+            System.arraycopy(lastAt, 0, nextLast, 1, keep);
+            System.arraycopy(startedAt, 0, nextStarted, 1, keep);
+            System.arraycopy(audioOnly, 0, nextAudio, 1, keep);
+            System.arraycopy(tokens, 0, nextTokens, 1, keep);
+            return new Answers(epoch, nextTracks, nextLast, nextStarted, nextAudio, nextTokens);
+        }
+
+        /** The table without {@code track}, or null when it was never answered. */
+        Answers without(String track) {
+            int index = indexOf(track);
+            if (index < 0) return null;
+            int keep = tracks.length - 1;
+            String[] nextTracks = new String[keep];
+            long[] nextLast = new long[keep];
+            long[] nextStarted = new long[keep];
+            boolean[] nextAudio = new boolean[keep];
+            long[] nextTokens = new long[keep];
+            System.arraycopy(tracks, 0, nextTracks, 0, index);
+            System.arraycopy(tracks, index + 1, nextTracks, index, keep - index);
+            System.arraycopy(lastAt, 0, nextLast, 0, index);
+            System.arraycopy(lastAt, index + 1, nextLast, index, keep - index);
+            System.arraycopy(startedAt, 0, nextStarted, 0, index);
+            System.arraycopy(startedAt, index + 1, nextStarted, index, keep - index);
+            System.arraycopy(audioOnly, 0, nextAudio, 0, index);
+            System.arraycopy(audioOnly, index + 1, nextAudio, index, keep - index);
+            System.arraycopy(tokens, 0, nextTokens, 0, index);
+            System.arraycopy(tokens, index + 1, nextTokens, index, keep - index);
+            return new Answers(epoch, nextTracks, nextLast, nextStarted, nextAudio, nextTokens);
         }
     }
 

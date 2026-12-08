@@ -85,6 +85,8 @@ public final class NativeCacheRetentionTest {
     public static void main(String[] args) {
         observeAndApply();
         badgeRequiresCompletedEvictionAndHit();
+        hintRequiresRetention();
+        hintDropsEvictedDocument();
         nativeGuards();
         lookupBound();
         mixedFormats();
@@ -1302,6 +1304,75 @@ public final class NativeCacheRetentionTest {
     private static void mixed(augy backend, String key, int... itags) {
         backend.n.put(key, new aufs(key, formats(key, itags)));
         backend.m.add(key);
+    }
+
+
+    /** The mark only claims retention for a qualified track the cache answers as audio only. */
+    private static void hintRequiresRetention() {
+        reset();
+        NativeCacheRetention.enableRetentionHint();
+        augy backend = audioPair();
+        bind("acct", backend);
+        currentPlayback("acct", "hot");
+        check(hint() == NativeCacheRetention.RETENTION_NOT_QUALIFIED,
+                "nothing is claimed before qualification");
+        qualify("acct", "hot");
+        NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+        check(hint() == NativeCacheRetention.RETENTION_JUST_STARTED, "the answer starts retention");
+        check(NativeCacheRetention.retentionStartToken() > 0L, "a start has a token");
+        SystemClock.setElapsedRealtime(1_000L + NativeCacheRetention.RETENTION_BLINK_WINDOW_MS);
+        check(hint() == NativeCacheRetention.RETENTION_ACTIVE, "it settles after the window");
+        check(NativeCacheRetention.retentionStartToken() > 0L, "a settled retention keeps a token");
+
+        // A video-bearing answer is never retained, even when the track is qualified.
+        backend.A.put("hot", "video-state");
+        SystemClock.setElapsedRealtime(1_000L + 7_000L);
+        NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+        check(hint() == NativeCacheRetention.RETENTION_INELIGIBLE, "a non-audio answer is not retained");
+        check(NativeCacheRetention.retentionStartToken() == 0L, "no token without retention");
+
+        // An unqualified track is never claimed, even when the cache keeps answering.
+        reset();
+        NativeCacheRetention.enableRetentionHint();
+        backend = audioPair();
+        bind("acct", backend);
+        currentPlayback("acct", "cold");
+        NativeCacheRetention.cachedLookup(backend, new audf("cold"));
+        check(hint() == NativeCacheRetention.RETENTION_NOT_QUALIFIED,
+                "a plain cache hit is not retention");
+
+        // The window bounds the claim: an old answer is not retained.
+        reset();
+        NativeCacheRetention.enableRetentionHint();
+        backend = audioPair();
+        bind("acct", backend);
+        currentPlayback("acct", "hot");
+        qualify("acct", "hot");
+        NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+        check(hint() == NativeCacheRetention.RETENTION_JUST_STARTED, "the answer starts retention");
+        SystemClock.setElapsedRealtime(1_000L + NativeCacheRetention.PRESENCE_TTL_MS);
+        check(hint() == NativeCacheRetention.RETENTION_NOT_CACHED, "an expired answer is not retained");
+        check(NativeCacheRetention.retentionStartToken() == 0L, "an expired retention has no token");
+    }
+
+    /** An eviction drops the removed document from the hint immediately. */
+    private static void hintDropsEvictedDocument() {
+        reset();
+        NativeCacheRetention.enableRetentionHint();
+        augy backend = audioPair();
+        bind("acct", backend);
+        currentPlayback("acct", "hot");
+        qualify("acct", "hot");
+        NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+        check(hint() == NativeCacheRetention.RETENTION_JUST_STARTED, "the track is retained");
+        NativeCacheRetention.capacityVictimRemoved("cold");
+        check(hint() == NativeCacheRetention.RETENTION_JUST_STARTED, "another document is ignored");
+        NativeCacheRetention.capacityVictimRemoved("hot");
+        check(hint() == NativeCacheRetention.RETENTION_NOT_CACHED, "the evicted document is dropped");
+    }
+
+    private static int hint() {
+        return NativeCacheRetention.retentionState();
     }
 
     private static void reset() {

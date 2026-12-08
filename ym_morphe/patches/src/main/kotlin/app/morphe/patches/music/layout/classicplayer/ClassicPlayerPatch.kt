@@ -26,7 +26,7 @@ val classicPlayerPatch = patch(
         )
     )
 
-    extendWith("extensions/ym.mpe")
+    dependsOn(ymPlayerExtensionPatch)
 
     val lowDataResume by booleanOption(
         key = "lowDataPlaybackResume",
@@ -131,8 +131,8 @@ val classicPlayerPatch = patch(
         installArtworkPaletteHooks()
         installArtworkBitmapHooks()
         installArtworkLithoHooks()
+        installArtworkBackgroundHooks()
         installArtworkSurfaceResources()
-        installPlayerActionMenuHook()
         // The Settings activity starts preference intents. Make our intent explicit at runtime
         // so it works with Android 14+ and with arbitrary cloned package names.
         Fingerprint(

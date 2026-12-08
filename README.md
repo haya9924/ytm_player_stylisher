@@ -1,14 +1,21 @@
 # ytm_player_stylisher / ym_morphe
 
-YouTube Music **9.30.53** 向けの独立した Morphe パッチです。バンドルに公開されるパッチは `ym_morphe` の 1 件だけです。
+YouTube Music **9.30.53** 向けの Morphe パッチバンドルです。`ym_morphe`（プレイヤーデザイン）と [Move player action buttons into menu](ym_morphe/README.md#アクションバーを三点メニューに移す) を別々に選べます。
+
+### `ym_morphe`（プレイヤーデザイン）
 
 - ジャケットの角丸、曲情報・シークバーの余白、メニューアイコンを調整
 - 全画面・縮小中・ミニプレイヤーにジャケット由来のぼかし背景を追加
-- アプリ内設定でプレイヤー背景を調整（0%：テーマ色、100%：ぼかしたジャケット）。明るいジャケットでも白い文字を読みやすく補正
-- 「ジャケットの色をアプリ全体に反映」をオンにすると、背景・バー・メニューも再生中のジャケットに連動（初期オフ、再起動不要）。プレイヤーとは異なる明るさを使います。
+- アプリ内設定でプレイヤー背景を調整（0%：テーマ色、100%：ぼかしたジャケット）。白いジャケットでも文字が読めるよう背景の明るさを補正
+- [ジャケットの色をアプリ全体に反映](ym_morphe/README.md#ジャケットの色をアプリ全体に反映)（初期オフ・再起動不要）。背景・バー・メニューはプレイヤーと異なるトーンに調整
 - 「前回の再生を少ない通信で再開する（実験的）」：条件を満たす一時停止でのローカル復元後に、追加のキュー取得だけを省きます（パッチ設定、初期オフ）。
+- 音声キャッシュの優先保持と上限設定、データ削減量プレビュー（初期オン・パッチ設定不要）
 - 画面復帰時の再取得と曲変更時のクロスフェード
 - [再生優先（実験的・初期オフ）](ym_morphe/NETWORK_PRIORITY.md)：再生準備・バッファ不足時に別曲の新規先読みを控える
+
+### `Move player action buttons into menu`
+
+全画面プレイヤーの操作ボタンを普段はたたみ、右上の三点ボタン → **「曲の操作」** で使えるようにします。初期状態では未選択です。純正メニューも **「標準メニュー」** から開けます。
 
 **実験的な実装です。ビルドと APK への適用は検証していますが、実機の表示・操作・端末ごとの互換性は未検証です。**
 
@@ -53,19 +60,25 @@ GitHub Packages を利用する場合、必要な認証情報は環境変数 `GI
 
 ## テスト
 
-ぼかし・縮小領域の計算は Android 端末なしで検査できます。
+ぼかし・縮小領域・配色とコントラストの計算は Android 端末なしで検査できます。
 
 ```sh
 mkdir -p /tmp/ym-player-tests
 javac -d /tmp/ym-player-tests \
-  ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/Artwork{Blur,Crop}.java \
-  tests/java/app/morphe/extension/ym/Artwork{Blur,Crop}Test.java
+  ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/Artwork{Blur,Crop,Palette}.java \
+  tests/java/app/morphe/extension/ym/Artwork{Blur,Crop,Palette}Test.java
 java -cp /tmp/ym-player-tests app.morphe.extension.ym.ArtworkBlurTest
 java -cp /tmp/ym-player-tests app.morphe.extension.ym.ArtworkCropTest
+java -cp /tmp/ym-player-tests app.morphe.extension.ym.ArtworkPaletteTest
 ```
 
 - `tests/check_ym_morphe.py`：ビルドしたバンドルとパッチ適用済み APK を検査
+- `tests/check_artwork_theme.py AAPT2 PATCHED_APK SMALI_DIRECTORY`：適用後 APK と `apktool d -r` の出力から配色リソース・DEX フックを検査
+- `bash tests/emulator/artwork/build.sh output/artwork-theme`：同じ配色クラスを使う Android 検証用 APK をビルド。起動すると切り替え・標準色への復帰・白ジャケットの検査を自動実行
+- `tests/check_player_action_overflow.py ORIGINAL OVERFLOW STYLING BOTH`：元 APK と3通りの適用後 APK を比較し、操作行と三点ボタンの変更が移動パッチを選択したときだけ入ることを検査
 - `tests/check_layout_compat.py ORIGINAL_DECODED PATCHED_DECODED`：apktool で展開した元 APK と適用後 APK の背景位置・描画順のリソースを比較
+- `tests/java/.../CacheSavingsEstimatorTest.java`：キャッシュ上限・優先保持の削減量推測を JVM 上で検査
+- `tests/native_cache_retention/NativeCacheRetentionTest.java`：ネイティブキャッシュ保持の判定を検査
 
 これらは実機での見た目やタッチ操作を保証するテストではありません。
 

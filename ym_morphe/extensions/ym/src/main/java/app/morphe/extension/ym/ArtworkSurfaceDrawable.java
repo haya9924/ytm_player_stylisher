@@ -26,13 +26,15 @@ public final class ArtworkSurfaceDrawable extends DrawableWrapper {
     static final int CHROME = 1;
     static final int RAISED = 2;
     private static final int[] ATTRS = { android.R.attr.drawable, android.R.attr.level };
+    private static final int[] STOCK_FALLBACK = { android.R.attr.color };
     private final Paint paint = new Paint();
     private final RectF layerBounds = new RectF();
     private int tintColor;
     private int solidTint;
     private ColorStateList stockFill;
+    private int[] stockColors;
+    private GradientDrawable stockGradient;
     private int stockAttribute;
-    private static final int[] STOCK_FALLBACK = { android.R.attr.color };
     private int role;
     private boolean standIn;
     private int alpha = 255;
@@ -48,10 +50,35 @@ public final class ArtworkSurfaceDrawable extends DrawableWrapper {
     }
 
     private void installStock(Drawable stock) {
-        standIn = stock instanceof ColorDrawable && ((ColorDrawable) stock).getColor() >>> 24 == 0;
-        stockFill = stock instanceof GradientDrawable && ((GradientDrawable) stock).getColors() == null
-                ? ((GradientDrawable) stock).getColor() : null;
-        setDrawable(stock.mutate());
+        // Inspect the mutated instance: mutate() may return a copy rather than this drawable.
+        Drawable installed = stock.mutate();
+        standIn = installed instanceof ColorDrawable && ((ColorDrawable) installed).getColor() >>> 24 == 0;
+        stockFill = null;
+        stockColors = null;
+        stockGradient = null;
+        solidTint = 0;
+        tintColor = 0;
+        if (installed instanceof GradientDrawable) {
+            GradientDrawable shape = (GradientDrawable) installed;
+            int[] colors = shape.getColors();
+            ColorStateList solid = shape.getColor();
+            if (colors == null && solid != null && solid.getDefaultColor() >>> 24 != 0) {
+                stockFill = solid;
+            } else if (colors != null) {
+                // Multi-stop (or two-stop) gradients keep every stop; only RGB is tinted.
+                stockGradient = shape;
+                stockColors = colors.clone();
+            }
+        }
+        setDrawable(installed);
+    }
+
+    /** Whether this wrapper already draws [stockColor] with [role], so the View keeps its instance. */
+    boolean matches(int stockColor, int role) {
+        if (this.role != role) return false;
+        Drawable stock = getDrawable();
+        if (!(stock instanceof ColorDrawable)) return false;
+        return ((ColorDrawable) stock).getColor() == stockColor;
     }
 
     @Override public void inflate(Resources resources, XmlPullParser parser, AttributeSet attrs, Resources.Theme theme)
@@ -91,7 +118,13 @@ public final class ArtworkSurfaceDrawable extends DrawableWrapper {
                 TypedValue value = resolved.peekValue(0);
                 if (value != null && value.type != TypedValue.TYPE_ATTRIBUTE) {
                     Drawable stock = resolved.getDrawable(0);
-                    if (stock != null) installStock(stock);
+                    if (stock != null) {
+                        installStock(stock);
+                    } else if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                            && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                        // A raw color resource has no Drawable; wrap the color itself.
+                        installStock(new ColorDrawable(value.data));
+                    }
                 }
             } finally {
                 resolved.recycle();
@@ -99,9 +132,21 @@ public final class ArtworkSurfaceDrawable extends DrawableWrapper {
         }
         if (getDrawable() != null && getDrawable().canApplyTheme()) getDrawable().applyTheme(theme);
         solidTint = 0;
+        tintColor = 0;
+        // A themed shape can resolve a new solid or gradient; re-capture it before tinting again.
         if (getDrawable() instanceof GradientDrawable) {
             GradientDrawable shape = (GradientDrawable) getDrawable();
-            stockFill = shape.getColors() == null ? shape.getColor() : null;
+            int[] colors = shape.getColors();
+            if (colors != null) {
+                stockGradient = shape;
+                stockColors = colors.clone();
+                stockFill = null;
+            } else {
+                stockGradient = null;
+                stockColors = null;
+                ColorStateList solid = shape.getColor();
+                stockFill = solid != null && solid.getDefaultColor() >>> 24 != 0 ? solid : null;
+            }
         }
     }
 
@@ -120,9 +165,24 @@ public final class ArtworkSurfaceDrawable extends DrawableWrapper {
         return standIn ? PixelFormat.TRANSLUCENT : super.getOpacity();
     }
 
+    /** The palette role comes only from the XML `android:level` attribute, which is read at
+     * inflation time. Runtime level changes (state lists, host animations) must not change it,
+     * so they are ignored instead of being forwarded to the role. */
+    @Override protected boolean onLevelChange(int level) {
+        return false;
+    }
+
     @Override public void draw(Canvas canvas) {
         int color = ArtworkTheme.color(this, role);
         Drawable stock = getDrawable();
+        if (stockColors != null && stockGradient != null) {
+            if (solidTint != color) {
+                solidTint = color;
+                stockGradient.setColors(color == 0 ? stockColors : ArtworkPalette.tintStops(stockColors, color));
+            }
+            super.draw(canvas);
+            return;
+        }
         if (stockFill != null) {
             // Setting just the solid fill keeps the native popup border and stateful outlines.
             if (solidTint != color) {
@@ -154,4 +214,5 @@ public final class ArtworkSurfaceDrawable extends DrawableWrapper {
             canvas.restoreToCount(save);
         }
     }
+
 }

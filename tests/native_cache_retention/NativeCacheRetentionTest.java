@@ -49,6 +49,7 @@ public final class NativeCacheRetentionTest {
     private static final Method APPLY_PREFERENCES =
             method("applyPreferences", boolean.class, int.class);
     private static final Method CAPTURE_TELEMETRY = method("captureCacheTelemetry");
+    private static final Method BADGE_MAY_BE_ACTIVE = method("badgeMayBeActive");
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -101,6 +102,10 @@ public final class NativeCacheRetentionTest {
         testBudgetCap();
         resolveCacheBudgetAndPreferences();
         retentionDisabledIsNoOp();
+        badgePollingStaysActiveWithoutSpare();
+        currentTrackRetainedRequiresCachedPreference();
+        currentTrackRetainedFallsBackWithoutHostLock();
+        currentTrackRetainedIsFenced();
         captureCacheTelemetryReadsLiveState();
         hydratePersistedColdStart();
         noMutation();
@@ -973,8 +978,233 @@ public final class NativeCacheRetentionTest {
         }
     }
 
-    /** Live telemetry reads used bytes, audio entries, sizes, and the spared counter. */
-    private static void captureCacheTelemetryReadsLiveState() {
+    /** Polling must not stop just because no eviction decision was published in the last 5s. */
+    private static void badgePollingStaysActiveWithoutSpare() {
+        reset();
+        applyPreferences(true, 0);
+        augy backend = audioPair();
+        bind("acct", backend);
+        qualify("acct", "hot");
+        currentPlayback("acct", "hot");
+        check(spared() == null, "no decision has been published yet");
+        check(badgeMayBeActive(),
+                "retention with a live backend and policy keeps polling active");
+
+        applyPreferences(false, 0);
+        try {
+            check(!badgeMayBeActive(),
+                    "disabled retention stops badge polling");
+        } finally {
+            applyPreferences(true, 0);
+        }
+
+        clearBackendObservation(true);
+        check(!badgeMayBeActive(),
+                "no observed backend stops badge polling");
+    }
+
+    private static boolean badgeMayBeActive() {
+        try {
+            return (Boolean) BADGE_MAY_BE_ACTIVE.invoke(null);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("badgeMayBeActive failed", e);
+        }
+    }
+
+    /**
+     * The download badge query: a preferred, still-cached current track is retained for its whole
+     * playback, while an evicted, uncached, unpreferred or disabled track is not.
+     */
+    private static void currentTrackRetainedRequiresCachedPreference() {
+        reset();
+        applyPreferences(true, 0);
+        augy backend = new augy();
+        backend.audio("hot", 140, 251);
+        backend.audio("cold", 249);
+        // A 256 MiB-ish cache with a present host lock exercises the real tryLock/audioOnly path.
+        backend.h = new java.util.concurrent.locks.ReentrantLock();
+        backend.e = new AtomicLong(0L);
+        bind("acct", backend);
+        qualify("acct", "hot");
+        currentPlayback("acct", "hot");
+
+        check(NativeCacheRetention.currentTrackRetained(),
+                "a preferred, cached current track is retained");
+        check(!NativeCacheRetention.currentTrackSpared(),
+                "retention does not require the 5s eviction-confirmation window");
+
+        // Uncached-but-preferred stays unretained: the entry is gone from the host entries map.
+        backend.n.remove("hot");
+        backend.m.remove("hot");
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "an evicted track is not retained even though it is preferred");
+
+        // Re-add it: retention comes straight back (no debounce, no stale flag).
+        backend.audio("hot", 140, 251);
+        check(NativeCacheRetention.currentTrackRetained(),
+                "a re-cached preferred track is retained again");
+
+        // The probe releases the host lock it acquired, so the host is never left blocked.
+        check(!((java.util.concurrent.locks.ReentrantLock) backend.h).isLocked(),
+                "the host lock is released after the retained check");
+
+        // A contended host lock is never waited on: it falls back to the lookup evidence. A second
+        // thread holds the lock and the entries are hidden, so a successful tryLock would report
+        // "not retained"; the fallback still reports retained without stealing the host lock.
+        final java.util.concurrent.locks.ReentrantLock held =
+                (java.util.concurrent.locks.ReentrantLock) backend.h;
+        final java.util.concurrent.CountDownLatch acquired = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            held.lock();
+            acquired.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                held.unlock();
+            }
+        }, "host-lock-holder");
+        holder.setDaemon(true);
+        holder.start();
+        try {
+            acquired.await();
+            NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+            backend.n.clear();
+            check(NativeCacheRetention.currentTrackRetained(),
+                    "a contended host lock falls back to the recent cached lookup");
+            check(held.isLocked(), "the probe does not steal the host lock");
+            check(!held.isHeldByCurrentThread(), "the probe does not own the host lock");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("interrupted while waiting for the host lock holder");
+        } finally {
+            release.countDown();
+            try {
+                holder.join(5000L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        backend.audio("hot", 140, 251);
+
+        // A non-audio-only entry is not a usable audio cache.
+        backend.n.get("hot").f.clear();
+        backend.n.get("hot").f.put(new aufr(136), "video");
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "a non-audio entry is not treated as retained audio");
+
+        // Another track never inherits the icon.
+        backend.audio("hot", 140, 251);
+        currentPlayback("acct", "cold");
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "an unqualified current track is not retained");
+
+        // Disabled retention turns the query off before any lock is taken.
+        currentPlayback("acct", "hot");
+        applyPreferences(false, 0);
+        try {
+            check(!NativeCacheRetention.currentTrackRetained(),
+                    "disabled retention reports not retained");
+        } finally {
+            applyPreferences(true, 0);
+        }
+
+        // Null playback and account mismatch are inert.
+        currentPlayback(null, null);
+        check(!NativeCacheRetention.currentTrackRetained(), "no current track is not retained");
+        currentPlayback("other", "hot");
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "a different account cannot inherit the retained track");
+    }
+
+    /**
+     * Fakes without a host lock fall back to the published decision or the bounded recent
+     * cached-lookup evidence, both fenced on {@code (backend, backendEpoch)}.
+     */
+    private static void currentTrackRetainedFallsBackWithoutHostLock() {
+        reset();
+        applyPreferences(true, 0);
+        augy backend = audioPair();
+        bind("acct", backend);
+        qualify("acct", "hot");
+        currentPlayback("acct", "hot");
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "no evidence yet: not retained without a host lock");
+
+        NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+        check(NativeCacheRetention.currentTrackRetained(),
+                "a resolved cached lookup is retained evidence");
+        NativeCacheRetention.invalidate();
+        bind("acct", backend);
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "an account transition clears the recent cached evidence");
+
+        // A published decision alone is enough while the backend stays current.
+        qualify("acct", "hot");
+        currentPlayback("acct", "hot");
+        NativeCacheRetention.capacityCall(backend, 1);
+        check("cold".equals(NativeCacheRetention.selectCapacityVictim(
+                backend, backend.m, "hot")), "the preferred entry is spared");
+        NativeCacheRetention.capacityVictimRemoved();
+        NativeCacheRetention.endCapacityCall();
+        check(NativeCacheRetention.currentTrackRetained(),
+                "the published spare is retained evidence without a host lock");
+
+        // A bounded LRU only keeps the most recent keys.
+        reset();
+        backend = audioPair();
+        bind("acct", backend);
+        for (int i = 0; i < 40; i++) qualify("acct", "t" + i);
+        for (int i = 0; i < 40; i++) NativeCacheRetention.cachedLookup(backend, new audf("t" + i));
+        currentPlayback("acct", "t0");
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "the recent-cached LRU is bounded and drops the oldest key");
+        currentPlayback("acct", "t39");
+        check(NativeCacheRetention.currentTrackRetained(),
+                "the newest cached key is still retained");
+    }
+
+    /** Retention must be fenced on account, backend and policy just like the spared badge. */
+    private static void currentTrackRetainedIsFenced() {
+        reset();
+        applyPreferences(true, 0);
+        augy first = audioPair();
+        bind("acct", first);
+        qualify("acct", "hot");
+        currentPlayback("acct", "hot");
+        NativeCacheRetention.cachedLookup(first, new audf("hot"));
+        check(NativeCacheRetention.currentTrackRetained(), "retained on the first backend");
+
+        // Replacing the backend drops the lookup evidence and the retained state.
+        augy second = audioPair();
+        bind("acct", second);
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "a replaced backend is not retained until it has its own evidence");
+        NativeCacheRetention.cachedLookup(second, new audf("hot"));
+        check(NativeCacheRetention.currentTrackRetained(),
+                "the replacement backend retains after its own cached lookup");
+
+        // Account invalidation clears everything.
+        NativeCacheRetention.invalidate();
+        check(!NativeCacheRetention.currentTrackRetained(), "invalidation hides the retained icon");
+
+        // An expired preference is not retained even when cached evidence exists.
+        reset();
+        augy backend = audioPair();
+        bind("acct", backend);
+        long qualifiedAt = 50_000L;
+        SystemClock.setElapsedRealtime(qualifiedAt);
+        qualify("acct", "hot");
+        currentPlayback("acct", "hot");
+        NativeCacheRetention.cachedLookup(backend, new audf("hot"));
+        SystemClock.setElapsedRealtime(qualifiedAt + MAX_AGE_MS);
+        check(!NativeCacheRetention.currentTrackRetained(),
+                "an expired preference is not retained");
+    }
+
+    /** Live telemetry reads used bytes, audio entries, sizes, and the spared counter. */    private static void captureCacheTelemetryReadsLiveState() {
         reset();
         applyPreferences(true, 0);
         final long mib = 1024L * 1024L;

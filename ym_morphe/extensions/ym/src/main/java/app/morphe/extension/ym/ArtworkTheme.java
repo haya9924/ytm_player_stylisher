@@ -28,14 +28,18 @@ public final class ArtworkTheme {
     private static final WeakHashMap<Activity, WindowStock> ACTIVITIES = new WeakHashMap<>();
     private static final SharedPreferences.OnSharedPreferenceChangeListener PREFERENCE_LISTENER =
             (preferences, key) -> {
-                if (key == null || ENABLED.equals(key)) applyPreference(preferences);
+                if (key == null
+                        || GradientSettingsActivity.APP_THEME_STRENGTH.equals(key)
+                        || ENABLED.equals(key)) {
+                    applyPreference(preferences);
+                }
             };
     private static final Runnable APPLY = ArtworkTheme::apply;
     private static SharedPreferences preferences;
     private static Context appContext;
     private static boolean lifecycleRegistered;
     private static boolean pending;
-    private static boolean enabled;
+    private static int strength;
     private static boolean hasArtwork;
     private static int first;
     private static int second;
@@ -204,10 +208,35 @@ public final class ArtworkTheme {
 
     static synchronized Bitmap playbackTile() { return albumTile; }
 
+    /** Current app-wide theme strength (0..100) for the legacy engine. Read-only. */
+    static int getStrength(Context context) {
+        if (context == null) return 0;
+        return readStrength(context.getSharedPreferences(GradientSettingsActivity.PREFS, Context.MODE_PRIVATE));
+    }
+
+    /**
+     * Resolves the strength without ever writing back: a stored {@code app_theme_color_strength}
+     * wins, otherwise the legacy boolean switch decides (on -> 100, off/absent -> 0), so an update
+     * never enables the theme for someone who had it off.
+     */
+    private static int readStrength(SharedPreferences preferences) {
+        try {
+            if (preferences.contains(GradientSettingsActivity.APP_THEME_STRENGTH)) {
+                return ArtworkThemeColors.resolveAppThemeStrength(false, true,
+                        preferences.getInt(GradientSettingsActivity.APP_THEME_STRENGTH, 0), false);
+            }
+            boolean legacy = preferences.getBoolean(ENABLED, false);
+            return ArtworkThemeColors.resolveAppThemeStrength(false, false, 0, legacy);
+        } catch (ClassCastException ignored) {
+            // A corrupted value must not crash startup; behave as if it were absent.
+            return 0;
+        }
+    }
+
     private static synchronized void applyPreference(SharedPreferences preferences) {
-        boolean next = preferences.getBoolean(ENABLED, false);
-        if (enabled == next) return;
-        enabled = next;
+        int next = readStrength(preferences);
+        if (strength == next) return;
+        strength = next;
         scheduleApply();
     }
 
@@ -220,14 +249,25 @@ public final class ArtworkTheme {
     private static void apply() {
         int seed = 0;
         boolean active;
+        int appliedStrength;
         synchronized (ArtworkTheme.class) {
             pending = false;
-            active = !AppThemeController.installed() && enabled && (albumTile != null || hasArtwork);
+            appliedStrength = strength;
+            active = !AppThemeController.installed() && appliedStrength > 0 && (albumTile != null || hasArtwork);
             if (active) seed = albumTile != null ? sampledSeed : ArtworkPalette.nativeSeed(first, second);
         }
-        int base = active ? ArtworkPalette.surfaceColor(seed, 100, false) : 0;
-        int upper = active ? ArtworkPalette.surfaceColor(seed, 100, true) : 0;
-        int bar = active ? mix(base, upper) : 0;
+        int base = 0;
+        int upper = 0;
+        int bar = 0;
+        if (active) {
+            int[] blended = ArtworkThemeColors.blendLegacySurfaces(
+                    ArtworkPalette.surfaceColor(seed, 100, false),
+                    ArtworkPalette.surfaceColor(seed, 100, true),
+                    appliedStrength);
+            base = blended[0];
+            bar = blended[1];
+            upper = blended[2];
+        }
         boolean changed = base != canvas || upper != raised || bar != chrome;
         canvas = base;
         raised = upper;
@@ -438,11 +478,5 @@ public final class ArtworkTheme {
         } catch (RuntimeException ignored) {
             // Bar APIs are best effort; the app content is themed regardless.
         }
-    }
-
-    private static int mix(int a, int b) {
-        return 0xff000000 | (((a >>> 16 & 255) + (b >>> 16 & 255)) >> 1) << 16
-                | (((a >>> 8 & 255) + (b >>> 8 & 255)) >> 1) << 8
-                | ((a & 255) + (b & 255)) >> 1;
     }
 }

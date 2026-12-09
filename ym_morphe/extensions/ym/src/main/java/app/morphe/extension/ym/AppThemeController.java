@@ -178,12 +178,19 @@ public final class AppThemeController {
         return installed;
     }
 
+    /** Current app-wide theme strength (0..100). Shared resolver with the legacy engine. */
     static int getStrength(Context context) {
         if (context == null) return GradientSettingsActivity.DEFAULT_APP_THEME_STRENGTH;
-        int value = context.getSharedPreferences(GradientSettingsActivity.PREFS, Context.MODE_PRIVATE)
-                .getInt(GradientSettingsActivity.APP_THEME_STRENGTH,
-                        GradientSettingsActivity.DEFAULT_APP_THEME_STRENGTH);
-        return Math.max(0, Math.min(100, value));
+        SharedPreferences preferences =
+                context.getSharedPreferences(GradientSettingsActivity.PREFS, Context.MODE_PRIVATE);
+        try {
+            return ArtworkThemeColors.resolveAppThemeStrength(true,
+                    preferences.contains(GradientSettingsActivity.APP_THEME_STRENGTH),
+                    preferences.getInt(GradientSettingsActivity.APP_THEME_STRENGTH, 0), false);
+        } catch (ClassCastException ignored) {
+            // A corrupted value must not crash the host; fall back to the documented default.
+            return GradientSettingsActivity.DEFAULT_APP_THEME_STRENGTH;
+        }
     }
 
     // ------------------------------------------------------------------------------------

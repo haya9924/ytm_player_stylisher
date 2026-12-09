@@ -8,6 +8,10 @@ package app.morphe.extension.ym;
  * helpers have package-private visibility, never mutate their input arrays and always return
  * opaque ARGB colors (alpha {@code 0xFF}) unless documented otherwise; the small numeric and
  * HSV conversion utilities they build on are private.
+ *
+ * <p>{@link #resolveAppThemeStrength} is the single source of truth for the 0..100% app-wide
+ * strength; {@link #applyAppThemeStrength} and {@link #blendLegacySurfaces} blend from the base
+ * palette toward the extracted/legacy colors.
  */
 final class ArtworkThemeColors {
     private ArtworkThemeColors() {}
@@ -144,6 +148,47 @@ final class ArtworkThemeColors {
             out[i] = lerpArgb(BASE_APP_PALETTE[i], target, f);
         }
         return out;
+    }
+
+    /**
+     * Resolves the app-wide theme strength (0..100).
+     *
+     * <p>A stored {@code app_theme_color_strength} always wins. When it is absent the value derives
+     * from the patch configuration: the restored engine defaults to full strength, while the legacy
+     * engine keeps the behaviour of its boolean switch ({@code true} -> 100, {@code false}/absent -> 0)
+     * so an update never turns the theme on for someone who had it off.
+     */
+    static int resolveAppThemeStrength(boolean newEngineInstalled, boolean hasStrength,
+            int storedStrength, boolean legacyEnabled) {
+        if (hasStrength) return clamp(storedStrength, 0, 100);
+        if (newEngineInstalled) return 100;
+        return legacyEnabled ? 100 : 0;
+    }
+
+    /**
+     * Blends the legacy engine's full-strength flat/raised surface colours toward the stock dark
+     * chrome. 0% returns the {@code {0, 0, 0}} sentinel that tells the engine to paint nothing at all,
+     * 100% returns the full-strength colours unchanged.
+     *
+     * @return {@code {canvasColor, chromeColor, raisedColor}}
+     */
+    static int[] blendLegacySurfaces(int canvas100, int raised100, int strength) {
+        int clamped = clamp(strength, 0, 100);
+        if (clamped == 0) return new int[] {0, 0, 0};
+        float f = clamped / 100f;
+        // Mask the sources opaque so the 0 sentinel cannot leak back in and the callers can rely
+        // on opaque roles for every strength above 0%.
+        int canvas = lerpArgb(BASE_APP_PALETTE[0], 0xFF000000 | canvas100, f);
+        int raised = lerpArgb(BASE_APP_PALETTE[3], 0xFF000000 | raised100, f);
+        return new int[] {canvas, mixMidpoint(canvas, raised), raised};
+    }
+
+    /** Per-channel midpoint of two opaque colours (matches the engine's chrome role). */
+    private static int mixMidpoint(int a, int b) {
+        int r = ((((a >>> 16) & 0xFF) + ((b >>> 16) & 0xFF)) >> 1) << 16;
+        int g = ((((a >>> 8) & 0xFF) + ((b >>> 8) & 0xFF)) >> 1) << 8;
+        int bl = (((a & 0xFF) + (b & 0xFF)) >> 1);
+        return 0xFF000000 | r | g | bl;
     }
 
     /**

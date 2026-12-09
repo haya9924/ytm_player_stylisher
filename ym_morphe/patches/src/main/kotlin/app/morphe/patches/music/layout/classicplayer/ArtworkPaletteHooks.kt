@@ -1,7 +1,6 @@
 package app.morphe.patches.music.layout.classicplayer
 
 import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
@@ -111,9 +110,10 @@ internal fun installArtworkPaletteHooks(appWideThemeEngine: Boolean = false) {
     val returns = startup.implementation!!.instructions.withIndex().filter { it.value.opcode == Opcode.RETURN_VOID }
     check(returns.isNotEmpty()) { "Missing application startup return" }
     returns.asReversed().forEach {
-        if (appWideThemeEngine) {
-            startup.addInstruction(it.index, "invoke-static {}, $APP_THEME->markInstalled()V")
+        val startupHook = buildString {
+            if (appWideThemeEngine) appendLine("invoke-static {}, $APP_THEME->markInstalled()V")
+            appendLine("invoke-static/range {p0 .. p0}, $ARTWORK_THEME->initialize(Landroid/content/Context;)V")
         }
-        startup.addInstruction(it.index, "invoke-static/range {p0 .. p0}, $ARTWORK_THEME->initialize(Landroid/content/Context;)V")
+        startup.addInstructions(it.index, startupHook)
     }
 }

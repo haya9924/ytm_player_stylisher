@@ -87,7 +87,7 @@ Morphe でパッチを適用するときに **保存済みキャッシュのア�
 - `ym_morphe/patches/src/main/kotlin/app/morphe/patches/music/layout/classicplayer/ThemeHooks.kt`
   - 任意のパッチオプション **アプリ全体をジャケットデザインにする（新エンジン・実験的）** が有効なときだけ `installThemeHooks()` を呼ぶ。`MusicActivity.onCreate` の全正常リターンで `AppThemeController.attach(Activity)` を、`Llmv;.r()V`（`TAGmusic_onboarding_genre_selection` で特定）と `Lqhb;.d()V` の全正常リターンで `AppThemeController.reapplyChrome()` を呼ぶ。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/AppThemeController.java`
-  - 以前の作業ツリー（`archive/theme-assimilation`、未マージのまま削除）から復元したアプリ全体テーマの実行時エンジン。表示中の View 階層を1回走査し、`watch_while_layout_wrapper`・`pivot_bar`・ナビゲーションバー・`background_scrim`・ツールバー・作品ページのヘッダーなどを4段階のパレットで塗る。`WeakHashMap` で元の背景・alpha・tint を保持し、0% や再生終了で戻す。
+  - 以前の作業ツリー（`archive/theme-assimilation`、未マージのまま削除）から復元したアプリ全体テーマの実行時エンジン。表示中の View 階層を1回走査し、`watch_while_layout_wrapper`・`pivot_bar`・ナビゲーションバー・`background_scrim`・ツールバー・作品ページのヘッダーなどを4段階のパレットで塗る。`WeakHashMap` で元の背景・alpha・tint を保持し、反映度を 0% にするとすべて戻す。最後に取得したパレットは保存され、再生を止めても新しいジャケットが来るまで（または 0% にするまで）維持される。
   - ジャケットの 32×32 生サンプルは `ArtworkTheme` から `updatePalette(...)` で受け取る。以前の色は `last_theme_*_color` に保存し、コールドスタート時に復元する。
   - このエンジンが有効な間は `ArtworkTheme` 側のアプリ全体配色（`canvas`/`chrome`/`raised`）と、Litho・`TabLayout`・XML 背景の差し替えフックは無効になり、二重塗りを避ける。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/ArtworkThemeColors.java`

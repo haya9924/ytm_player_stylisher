@@ -2,6 +2,7 @@ package app.morphe.patches.music.layout.classicplayer
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.methodCall
 import app.morphe.patcher.string
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import com.android.tools.smali.dexlib2.Opcode
@@ -49,12 +50,20 @@ internal fun installThemeHooks() {
     ).method
     hookAllReturns(pivotBarReset, "invoke-static {}, $APP_THEME->reapplyChrome()V")
 
-    // Resets the window navigation bar color after onCreate.
-    val navigationBarReset = Fingerprint(
+    // Repaints the window status bar color after onCreate.
+    val statusBarReset = Fingerprint(
         definingClass = "Lqhb;",
         name = "d",
         returnType = "V",
         parameters = emptyList(),
+        filters = listOf(
+            methodCall(
+                definingClass = "Landroid/view/Window;",
+                name = "setStatusBarColor",
+                returnType = "V",
+                parameters = listOf("I"),
+            ),
+        ),
     ).method
-    hookAllReturns(navigationBarReset, "invoke-static {}, $APP_THEME->reapplyChrome()V")
+    hookAllReturns(statusBarReset, "invoke-static {}, $APP_THEME->reapplyChrome()V")
 }

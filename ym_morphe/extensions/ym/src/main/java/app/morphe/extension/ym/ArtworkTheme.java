@@ -45,7 +45,6 @@ public final class ArtworkTheme {
     private static int sampledSeed;
     private static boolean metadataArtwork;
     private static Bitmap albumTile;
-    private static int[] rawPixels;
     private static final int TILE_SIZE = 32;
     private static int canvas;
     private static int chrome;
@@ -158,7 +157,6 @@ public final class ArtworkTheme {
         sampled.clear();
         sampledGeneration = 0;
         sampledSeed = 0;
-        rawPixels = null;
         // The blurred player backdrop is derived from the same artwork, so it must not outlive it.
         ArtworkGradientView.dropCachedPlaybackArtwork();
         scheduleApply();
@@ -185,8 +183,6 @@ public final class ArtworkTheme {
             tile.getPixels(pixels, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE);
             int seed = ArtworkPalette.imageSeed(pixels);
             if (seed == 0) return false;
-            // Keep the raw pre-blur sample: the app theme derives its palette from it.
-            rawPixels = pixels;
             if (AppThemeController.installed() && appContext != null) {
                 AppThemeController.updatePalette(appContext, ArtworkThemeColors.extractAppPalette(pixels));
             }

@@ -4,9 +4,10 @@ package app.morphe.extension.ym;
  * Pure-Java color math used by the artwork driven player/app themes.
  *
  * <p>Deliberately free of {@code android.*} imports so the whole class can be exercised on the
- * JVM by {@code tests/java/app/morphe/extension/ym/ArtworkThemeColorsTest.java}. All helpers are
- * package-private, never mutate their input arrays and always return opaque ARGB colors
- * (alpha {@code 0xFF}) unless documented otherwise.
+ * JVM by {@code tests/java/app/morphe/extension/ym/ArtworkThemeColorsTest.java}. The palette
+ * helpers have package-private visibility, never mutate their input arrays and always return
+ * opaque ARGB colors (alpha {@code 0xFF}) unless documented otherwise; the small numeric and
+ * HSV conversion utilities they build on are private.
  */
 final class ArtworkThemeColors {
     private ArtworkThemeColors() {}
@@ -16,71 +17,6 @@ final class ArtworkThemeColors {
 
     /** App-wide theme used when no artwork pixels are available at all. */
     static final int[] FALLBACK_APP_PALETTE = {0xFF1A1A1A, 0xFF121212, 0xFF0C0C0C, 0xFF1D1D1D};
-
-    /** Saturation below this is treated as neutral/monochrome artwork. */
-    private static final float NEUTRAL_SATURATION = 0.06f;
-    /** Brightness above this is gently compressed so text keeps its contrast. */
-    private static final float HIGHLIGHT_KNEE = 0.88f;
-
-    /**
-     * Boosts the saturation of a blurred artwork sample so the backdrop keeps its chroma.
-     *
-     * <p>Hue and brightness are preserved (near-white values above {@code 0.88} are softly
-     * compressed to avoid a glowing top edge). Returns a fresh array; {@code pixels} is untouched.
-     *
-     * @param pixels   ARGB pixels, typically the 32x32 blurred sample
-     * @param strength user strength, clamped to {@code 0..100}
-     */
-    static int[] enhanceBackdropPixels(int[] pixels, int strength) {
-        if (pixels == null || pixels.length == 0) return new int[0];
-        int clamped = clamp(strength, 0, 100);
-        // 0% leaves saturation alone, 100% adds at most +35%.
-        float saturationFactor = 1f + 0.35f * (clamped / 100f);
-        int[] out = new int[pixels.length];
-        float[] hsv = new float[3];
-        for (int i = 0; i < pixels.length; i++) {
-            int argb = pixels[i];
-            rgbToHsv((argb >>> 16) & 0xFF, (argb >>> 8) & 0xFF, argb & 0xFF, hsv);
-            float h = hsv[0];
-            float s = hsv[1];
-            float v = hsv[2];
-            if (s > NEUTRAL_SATURATION) s = Math.min(1f, s * saturationFactor);
-            if (v > HIGHLIGHT_KNEE) v = HIGHLIGHT_KNEE + (v - HIGHLIGHT_KNEE) * 0.3f;
-            out[i] = hsvToRgb(h, s, v);
-        }
-        return out;
-    }
-
-    /**
-     * Mean relative luminance (Rec. 709 weights) of the given ARGB pixels, in {@code [0, 1]}.
-     * Returns {@code 0} for {@code null}/empty input.
-     */
-    static float averageLuminance(int[] pixels) {
-        if (pixels == null || pixels.length == 0) return 0f;
-        double sum = 0.0;
-        for (int argb : pixels) {
-            sum += 0.2126 * ((argb >>> 16) & 0xFF)
-                    + 0.7152 * ((argb >>> 8) & 0xFF)
-                    + 0.0722 * (argb & 0xFF);
-        }
-        return (float) (sum / pixels.length / 255.0);
-    }
-
-    /**
-     * White-text contrast protection for bright artwork only.
-     *
-     * <p>Dark artwork gets no scrim at all ({@code {0, 0}}) so the artwork stays vivid; bright
-     * artwork gets a subtle top/bottom white scrim that grows with luminance and strength.
-     *
-     * @return {@code {topAlpha, bottomAlpha}} in {@code 0..0.38}
-     */
-    static float[] readabilityScrimAlphas(float avgLuminance, int strength) {
-        int clamped = clamp(strength, 0, 100);
-        if (clamped <= 0 || !(avgLuminance > 0.38f)) return new float[] {0f, 0f};
-        float t = (avgLuminance - 0.38f) / 0.62f;
-        t = clampF(t, 0f, 1f) * (clamped / 100f);
-        return new float[] {0.24f * t, 0.38f * t};
-    }
 
     /**
      * Derives a 4-stop app-wide theme palette from artwork pixels.

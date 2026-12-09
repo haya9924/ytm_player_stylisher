@@ -176,7 +176,7 @@ public final class GradientSettingsActivity extends Activity {
                 if (!fromUser) return;
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                         .putInt(APP_THEME_STRENGTH, progress).apply();
-                AppThemeController.refreshAll();
+                AppThemeController.refreshAllLater();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
             @Override public void onStopTrackingTouch(SeekBar bar) {}

@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.AdapterView;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -64,7 +65,8 @@ public final class AppThemeController {
         }
     };
 
-    private static int[] rawPalette;
+    /** Latest artwork palette; volatile because it is published from the artwork sampler thread. */
+    private static volatile int[] rawPalette;
     private static boolean callbacksRegistered;
     private static long deferredAt;
     /** True once the host activity has been wired up at least once in this process. */
@@ -96,8 +98,10 @@ public final class AppThemeController {
     }
 
     /**
-     * Publishes a new artwork palette. Cheap to call from the player's 500 ms poll: the palette is
-     * compared before anything is persisted or repainted.
+     * Publishes a new artwork palette. Cheap and non-blocking: the palette is compared before
+     * anything is persisted, and the repaint is always coalesced onto the main thread - this method
+     * is called from {@code ArtworkTheme.sampleArtwork}, which runs while
+     * {@code ArtworkTheme.class} is locked, so it must never wait for the UI thread.
      */
     public static void updatePalette(Context context, int[] palette) {
         if (context == null || palette == null || palette.length < 4) return;
@@ -105,7 +109,7 @@ public final class AppThemeController {
         if (samePalette(rawPalette, copy)) return;
         rawPalette = copy;
         persist(context.getApplicationContext(), copy);
-        refreshAll();
+        refreshAllLater();
     }
 
     /** Repaints every live activity on the main thread. */
@@ -113,9 +117,14 @@ public final class AppThemeController {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             refreshAllNow();
         } else {
-            MAIN.removeCallbacks(REFRESH_ALL);
-            MAIN.post(REFRESH_ALL);
+            refreshAllLater();
         }
+    }
+
+    /** Coalesced refresh for callers that must not block (palette updates, slider drags). */
+    public static void refreshAllLater() {
+        MAIN.removeCallbacks(REFRESH_ALL);
+        MAIN.post(REFRESH_ALL);
     }
 
     /**
@@ -124,9 +133,18 @@ public final class AppThemeController {
      *
      * <p>The {@code lastSignature} short-circuit is deliberately bypassed: those host methods
      * repaint the chrome with their own grey color without telling the controller, so only an
-     * unconditional re-tint guarantees the theme color survives.
+     * unconditional re-tint guarantees the theme color survives. Safe from any thread: the work is
+     * hopped onto the main thread.
      */
     public static void reapplyChrome() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(AppThemeController::reapplyChromeNow);
+            return;
+        }
+        reapplyChromeNow();
+    }
+
+    private static void reapplyChromeNow() {
         if (HOLDERS.isEmpty() || rawPalette == null) return;
         List<Activity> live = new ArrayList<>();
         for (Map.Entry<Activity, ActivityHolder> entry : HOLDERS.entrySet()) {
@@ -142,11 +160,6 @@ public final class AppThemeController {
             int[] effective = ArtworkThemeColors.applyAppThemeStrength(rawPalette, strength);
             tintPivotBar(activity, holder, true, effective);
         }
-    }
-
-    /** True when the user asked for any app-wide artwork tint. */
-    public static boolean isEnabled(Context context) {
-        return getStrength(context) > 0;
     }
 
     /** Marks the controller as installed, so other features can back off from their own theming. */
@@ -177,6 +190,12 @@ public final class AppThemeController {
         @Override public void onActivityStarted(Activity activity) {}
 
         @Override public void onActivityResumed(Activity activity) {
+            if (activity == null) return;
+            // Never attach to the extension's own settings activity: it is not host chrome.
+            if (activity.getClass().getName()
+                    .equals("app.morphe.extension.ym.GradientSettingsActivity")) {
+                return;
+            }
             attach(activity);
         }
 
@@ -187,6 +206,9 @@ public final class AppThemeController {
         @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
 
         @Override public void onActivityDestroyed(Activity activity) {
+            if (activity == null) return;
+            ActivityHolder holder = HOLDERS.get(activity);
+            if (holder != null) detachListeners(holder);
             HOLDERS.remove(activity);
         }
     }
@@ -203,9 +225,10 @@ public final class AppThemeController {
         View target = container instanceof ViewGroup
                 ? container : findById(activity, "watch_while_layout_wrapper");
         if (!(target instanceof ViewGroup)) return;
-        if (holder.hierarchyTarget != target) {
-            if (holder.hierarchyTarget instanceof ViewGroup) {
-                ((ViewGroup) holder.hierarchyTarget).setOnHierarchyChangeListener(null);
+        View previous = holder.hierarchyTarget == null ? null : holder.hierarchyTarget.get();
+        if (previous != target) {
+            if (previous instanceof ViewGroup) {
+                ((ViewGroup) previous).setOnHierarchyChangeListener(null);
             }
             ((ViewGroup) target).setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
                 @Override public void onChildViewAdded(View parent, View child) {
@@ -218,16 +241,18 @@ public final class AppThemeController {
                     scheduleDeferred();
                 }
             });
-            holder.hierarchyTarget = target;
+            holder.hierarchyTarget = new WeakReference<>(target);
         }
         if (holder.layoutInstalled) return;
         View root = activity.getWindow().getDecorView();
         if (root == null) return;
-        root.getViewTreeObserver().addOnGlobalLayoutListener(
+        ViewTreeObserver.OnGlobalLayoutListener listener =
                 new ViewTreeObserver.OnGlobalLayoutListener() {
             @Override public void onGlobalLayout() {
                 long now = SystemClock.uptimeMillis();
-                // Layouts can burst; only rescan while a theme is actually applied.
+                // Layouts can burst; only rescan while a theme is applied, or while a previous run
+                // still has saved state left to undo. That state is emptied by the next refresh's
+                // restore pass, so this never reschedules itself indefinitely at 0%.
                 if (now - holder.lastLayoutScanAt < 180L) return;
                 if ((rawPalette != null && getStrength(activity) > 0)
                         || !holder.savedBackgrounds.isEmpty()
@@ -237,8 +262,32 @@ public final class AppThemeController {
                     scheduleDeferred();
                 }
             }
-        });
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(listener);
+        holder.layoutRoot = new WeakReference<>(root);
+        holder.layoutListener = new WeakReference<>(listener);
         holder.layoutInstalled = true;
+    }
+
+    /** Detaches every listener this controller attached for the given activity. */
+    private static void detachListeners(ActivityHolder holder) {
+        View target = holder.hierarchyTarget == null ? null : holder.hierarchyTarget.get();
+        if (target instanceof ViewGroup) {
+            ((ViewGroup) target).setOnHierarchyChangeListener(null);
+        }
+        holder.hierarchyTarget = null;
+        View root = holder.layoutRoot == null ? null : holder.layoutRoot.get();
+        ViewTreeObserver.OnGlobalLayoutListener listener =
+                holder.layoutListener == null ? null : holder.layoutListener.get();
+        if (root != null && listener != null) {
+            try {
+                root.getViewTreeObserver().removeOnGlobalLayoutListener(listener);
+            } catch (RuntimeException ignored) {
+                // The decor view is already detached; there is nothing left to unregister.
+            }
+        }
+        holder.layoutRoot = null;
+        holder.layoutListener = null;
     }
 
     /** Coalesces bursts of fragment transactions into one refresh. */
@@ -294,7 +343,30 @@ public final class AppThemeController {
         tintRootBackground(activity, holder, tinted, effective);
         tintPivotBar(activity, holder, tinted, effective);
         tintContent(activity, holder, tinted, effective, strength);
+        // At 0% the walk cannot reach every view that was tinted earlier (the fragment is gone, the
+        // size heuristics changed, the view sits below MAX_DEPTH), so restore whatever is still
+        // tracked. The maps end up empty, which is what stops the throttled layout rescan above.
+        if (!tinted) restoreTrackedViews(holder);
         holder.contentDirty = false;
+    }
+
+    /**
+     * Restores and forgets every view still tracked in the holder. Views already restored by the
+     * normal walk are gone from the maps, so only the unreachable leftovers are touched here.
+     */
+    private static void restoreTrackedViews(ActivityHolder holder) {
+        for (View view : new ArrayList<>(holder.savedBackgrounds.keySet())) {
+            Drawable drawable = holder.savedBackgrounds.remove(view);
+            if (view != null) view.setBackground(drawable);
+        }
+        for (View view : new ArrayList<>(holder.savedAlphas.keySet())) {
+            Float alpha = holder.savedAlphas.remove(view);
+            if (view != null && alpha != null) view.setAlpha(alpha);
+        }
+        for (View view : new ArrayList<>(holder.savedTints.keySet())) {
+            ColorStateList tint = holder.savedTints.remove(view);
+            if (view != null) view.setBackgroundTintList(tint);
+        }
     }
 
     // ------------------------------------------------------------------------------------
@@ -353,11 +425,15 @@ public final class AppThemeController {
     private static void tintContent(Activity activity, ActivityHolder holder,
                                     boolean tinted, int[] effective, int strength) {
         View container = findById(activity, "fragment_container");
+        View listened = holder.hierarchyTarget == null ? null : holder.hierarchyTarget.get();
         if (container == null) {
             // Fall back to the wrapper, and try the hierarchy listener again now that the
             // fragment container is expected to exist.
             installHierarchyListener(activity, holder);
             container = findById(activity, "watch_while_layout_wrapper");
+        } else if (listened != container) {
+            // The fragment host exists now: migrate the hierarchy listener away from the wrapper.
+            installHierarchyListener(activity, holder);
         }
         if (container == null) return;
         List<View> fullSurfaces = new ArrayList<>();
@@ -405,21 +481,24 @@ public final class AppThemeController {
             // Fading (instead of recoloring) the ambient art removes the clashing image patch
             // and the hard horizontal seam below the mood chips at 100%.
             if (tinted) {
-                if (!holder.savedAlphas.containsKey(view)) {
-                    holder.savedAlphas.put(view, view.getAlpha());
+                Float original = holder.savedAlphas.get(view);
+                if (original == null) {
+                    original = view.getAlpha();
+                    holder.savedAlphas.put(view, original);
                 }
                 if (id == idOf(activity, "background_overlay_gradient")) {
                     // Earlier builds replaced this drawable with a theme gradient; undo that.
                     restore(holder, view);
                 }
-                view.setAlpha((100 - strength) / 100f);
+                // Fade relative to the view's own alpha so partly transparent art stays as is.
+                view.setAlpha(original * (100 - strength) / 100f);
                 return;
             }
             Float original = holder.savedAlphas.remove(view);
             if (original != null) view.setAlpha(original);
             if (id == idOf(activity, "background_overlay_gradient")) {
+                // Put back the original drawable earlier builds replaced before returning anyway.
                 restore(holder, view);
-                return;
             }
             return;
         }
@@ -432,7 +511,8 @@ public final class AppThemeController {
             }
             chromeHandled = true;
         }
-        if (id != 0 && (id == idOf(activity, "toolbar")
+        if (id != 0 && !chromeTargets.contains(view)
+                && (id == idOf(activity, "toolbar")
                 || id == idOf(activity, "search_toolbar")
                 || id == idOf(activity, "search_result_toolbar")
                 || id == idOf(activity, "detail_page_toolbar")
@@ -445,7 +525,8 @@ public final class AppThemeController {
             }
             return;
         }
-        if (id != 0 && (id == idOf(activity, "app_bar")
+        if (id != 0 && !chromeTargets.contains(view)
+                && (id == idOf(activity, "app_bar")
                 || id == idOf(activity, "detail_page_app_bar")
                 || id == idOf(activity, "detail_page_collapsing_toolbar"))) {
             if (holder.isTinted(view) || isTintableSurface(view)) {
@@ -564,7 +645,7 @@ public final class AppThemeController {
     // ------------------------------------------------------------------------------------
 
     private static View findById(Activity activity, String name) {
-        int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+        int id = idOf(activity, name);
         if (id == 0) return null;
         try {
             return activity.findViewById(id);
@@ -626,8 +707,12 @@ public final class AppThemeController {
         final WeakHashMap<View, Drawable> savedBackgrounds = new WeakHashMap<>();
         final WeakHashMap<View, Float> savedAlphas = new WeakHashMap<>();
         final WeakHashMap<View, ColorStateList> savedTints = new WeakHashMap<>();
-        /** View group currently carrying the hierarchy change listener. */
-        View hierarchyTarget;
+        /** View group currently carrying the hierarchy change listener (weakly held). */
+        WeakReference<View> hierarchyTarget;
+        /** Decor view the global layout listener was attached to (weakly held). */
+        WeakReference<View> layoutRoot;
+        /** Installed global layout listener; the observer owns the strong reference. */
+        WeakReference<ViewTreeObserver.OnGlobalLayoutListener> layoutListener;
         /** True once the global layout listener was attached to the decor view. */
         boolean layoutInstalled;
         /** Uptime of the last global-layout rescan, throttled to 180 ms. */

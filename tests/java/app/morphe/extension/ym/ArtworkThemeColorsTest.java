@@ -11,9 +11,6 @@ public final class ArtworkThemeColorsTest {
         applyAppThemeStrength();
         lerpArgb();
         isDarkNeutralSurface();
-        enhanceBackdropPixels();
-        averageLuminance();
-        readabilityScrimAlphas();
         System.out.println("ArtworkThemeColors tests passed");
     }
 
@@ -116,59 +113,8 @@ public final class ArtworkThemeColorsTest {
         check(!ArtworkThemeColors.isDarkNeutralSurface(0xFF200808), "chromatic dark surfaces are rejected");
     }
 
-    private static void enhanceBackdropPixels() {
-        int[] input = {0xFF808080, 0xFF806040, 0xFFFEFEFE};
-        int[] copy = input.clone();
-        int[] out0 = ArtworkThemeColors.enhanceBackdropPixels(input, 0);
-        int[] out100 = ArtworkThemeColors.enhanceBackdropPixels(input, 100);
-
-        check(out100.length == input.length, "enhance keeps the pixel count");
-        check(out100 != input && out0 != input, "enhance returns a fresh array");
-        check(Arrays.equals(input, copy), "enhance must not mutate the input");
-        check(r(out100[0]) == g(out100[0]) && g(out100[0]) == b(out100[0]),
-                "fully neutral grey stays neutral: " + hex(out100[0]));
-        check(saturation(out100[1]) > saturation(out0[1]),
-                "muted colour gains saturation at 100%: "
-                        + saturation(out0[1]) + " -> " + saturation(out100[1]));
-        check(maxChannel(out100[2]) < 0xFE, "near-white is compressed: " + hex(out100[2]));
-    }
-
-    private static void averageLuminance() {
-        check(ArtworkThemeColors.averageLuminance(null) == 0f, "null luminance is 0");
-        check(ArtworkThemeColors.averageLuminance(new int[0]) == 0f, "empty luminance is 0");
-        near(ArtworkThemeColors.averageLuminance(new int[]{0xFF000000}), 0f, 0.01f, "black luminance");
-        near(ArtworkThemeColors.averageLuminance(new int[]{0xFFFFFFFF}), 1f, 0.01f, "white luminance");
-        float mixed = ArtworkThemeColors.averageLuminance(
-                new int[]{0xFF000000, 0xFFFFFFFF, 0xFF3366CC, 0xFF808080});
-        check(mixed >= 0f && mixed <= 1f, "mixed luminance stays in range: " + mixed);
-    }
-
-    private static void readabilityScrimAlphas() {
-        for (int strength : new int[]{0, 50, 100}) {
-            float[] dark = ArtworkThemeColors.readabilityScrimAlphas(0.2f, strength);
-            check(dark[0] == 0f && dark[1] == 0f, "dark artwork gets no scrim at " + strength + "%");
-        }
-        float[] off = ArtworkThemeColors.readabilityScrimAlphas(0.9f, 0);
-        check(off[0] == 0f && off[1] == 0f, "0% strength disables the scrim");
-
-        float[] full = ArtworkThemeColors.readabilityScrimAlphas(0.9f, 100);
-        check(full[0] > 0f && full[1] > 0f, "bright artwork gets a scrim at 100%");
-        check(full[1] > full[0], "bottom scrim is stronger than the top");
-        check(full[0] <= 0.38f && full[1] <= 0.38f, "scrim alphas stay subtle");
-
-        float[] half = ArtworkThemeColors.readabilityScrimAlphas(0.9f, 50);
-        check(half[0] > 0f && half[0] < full[0], "50% top alpha is between 0 and 100%");
-        check(half[1] > 0f && half[1] < full[1], "50% bottom alpha is between 0 and 100%");
-    }
-
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
-    }
-
-    private static void near(float actual, float expected, float tolerance, String message) {
-        if (Math.abs(actual - expected) > tolerance) {
-            throw new AssertionError(message + ": " + actual + " vs " + expected);
-        }
     }
 
     private static void checkMid(int actual, int from, int to, String message) {

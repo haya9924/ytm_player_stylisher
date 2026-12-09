@@ -77,6 +77,14 @@ val classicPlayerPatch = patch(
         description = "観測用の記録だけを追加します。キャッシュの内容・容量・選択結果は変更しません。",
     )
 
+    val appWideThemeEngine by booleanOption(
+        key = "appWideThemeEngine",
+        default = false,
+        title = "アプリ全体をジャケットデザインにする（新エンジン・実験的）",
+        description = "従来のアプリ全体配色に代わり、ジャケットから4段階のパレットを作り、画面全体・ナビバー・ツールバーへ反映します。" +
+            "ym_morphe プレイヤー設定で 0〜100% に調整できます（0% で無効）。実機では未検証です。",
+    )
+
     val testCacheBudgetMiB by stringOption(
         key = "experimentalTestCacheBudgetMiB",
         default = "0",
@@ -128,11 +136,17 @@ val classicPlayerPatch = patch(
         }
         installPlaybackPriorityHooks()
         installAudioVideoPillHooks()
-        installArtworkPaletteHooks()
+        installArtworkPaletteHooks(appWideThemeEngine == true)
         installArtworkBitmapHooks()
-        installArtworkLithoHooks()
-        installArtworkBackgroundHooks()
-        installArtworkSurfaceResources()
+        if (appWideThemeEngine == true) {
+            // The restored engine walks the live view hierarchy and only recognises stock
+            // ColorDrawable surfaces, so the drawable-wrapping theme hooks must not run.
+            installThemeHooks()
+        } else {
+            installArtworkLithoHooks()
+            installArtworkBackgroundHooks()
+            installArtworkSurfaceResources()
+        }
         // The Settings activity starts preference intents. Make our intent explicit at runtime
         // so it works with Android 14+ and with arbitrary cloned package names.
         Fingerprint(

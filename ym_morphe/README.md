@@ -33,6 +33,15 @@ YouTube Music の設定 → **ym_morphe プレイヤー設定** → **ジャケ�
 
 白いジャケットでの表示、色の切り替え、設定をオフにしたときの復帰は Android 13 の検証用アプリで確認しています。YouTube Music 9.30.53 の APK には適用し、配色リソースと DEX フックを検査しています。本体の再生・画面操作は arm64 実機で未確認です。
 
+## アプリ全体をジャケットデザインにする（新エンジン・実験的）
+
+Morphe でパッチを適用するときに **アプリ全体をジャケットデザインにする（新エンジン・実験的）** を選ぶと、上の「ジャケットの色をアプリ全体に反映」に代えて、別実装のアプリ全体テーマを使います（初期状態では未選択）。
+
+- 再生中のジャケットの 32×32 サンプルから、彩度の高い色域を選んで上・中・下・ナビゲーションバーの4段階パレットを作ります。ホームのアンビエント背景は反映度に応じて弱め、ツールバー・タブ列・作品ページのヘッダー・スクリムなどは同じ色系に揃えます。
+- YouTube Music の設定 → **ym_morphe プレイヤー設定** → **アプリ全体のテーマへのジャケット色反映度**（0〜100%、初期値 100%）で強さを変えられます。0% にすると標準の黒背景へ戻ります。再起動は不要です。
+- このオプションを選ぶと、従来のスイッチと、リソースを差し替える配色フック（Litho・`TabLayout`・XML の背景）は無効になり、新しいエンジンが表示中の View 階層を直接塗ります。そのため、ポップアップメニューやダイアログなど、従来実装が個別に追従していた一部の画面は対象外です。
+- プレイヤー側（ぼかし背景・白いジャケットでの文字の読みやすさ）は従来どおり動作します。パッチ適用とビルドだけを検証しており、実機（arm64）での表示は未検証です。
+
 ## 音声・動画の切り替えボタンを非表示
 YouTube Music の設定から「ym_morphe プレイヤー設定」を開き、「音声・動画の切り替えボタンを非表示」をオンにしてアプリを再起動してください。初期設定はオフです。表示を戻すにはオフにして再起動してください。プレイヤー上部のボタンだけを隠し、再生モードは変更しません。1.6.1 では中央の余白を残し、折りたたみボタンと三点メニューが左右の端から内側へ寄らないように修正しました。
 
@@ -75,6 +84,14 @@ Morphe でパッチを適用するときに **保存済みキャッシュのア�
   - `player_page` 直下で、元の `player_page_background` の直後、scrim や操作部の手前に非操作の背景 View を追加。ホストが非表示化・型参照する元の背景は変更しない。
   - 1.3.0 の `ryc.B()` への補間変更は他の画面状態にも影響し得るため削除し、元の計算を維持。
   - `installArtworkBackgroundHooks()` で `TabLayout.setBackgroundColor` を配色ラッパーへ差し替え。
+- `ym_morphe/patches/src/main/kotlin/app/morphe/patches/music/layout/classicplayer/ThemeHooks.kt`
+  - 任意のパッチオプション **アプリ全体をジャケットデザインにする（新エンジン・実験的）** が有効なときだけ `installThemeHooks()` を呼ぶ。`MusicActivity.onCreate` の全正常リターンで `AppThemeController.attach(Activity)` を、`Llmv;.r()V`（`TAGmusic_onboarding_genre_selection` で特定）と `Lqhb;.d()V` の全正常リターンで `AppThemeController.reapplyChrome()` を呼ぶ。
+- `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/AppThemeController.java`
+  - 以前の作業ツリー（`archive/theme-assimilation`、未マージのまま削除）から復元したアプリ全体テーマの実行時エンジン。表示中の View 階層を1回走査し、`watch_while_layout_wrapper`・`pivot_bar`・ナビゲーションバー・`background_scrim`・ツールバー・作品ページのヘッダーなどを4段階のパレットで塗る。`WeakHashMap` で元の背景・alpha・tint を保持し、0% や再生終了で戻す。
+  - ジャケットの 32×32 生サンプルは `ArtworkTheme` から `updatePalette(...)` で受け取る。以前の色は `last_theme_*_color` に保存し、コールドスタート時に復元する。
+  - このエンジンが有効な間は `ArtworkTheme` 側のアプリ全体配色（`canvas`/`chrome`/`raised`）と、Litho・`TabLayout`・XML 背景の差し替えフックは無効になり、二重塗りを避ける。
+- `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/ArtworkThemeColors.java`
+  - Android 非依存の純 Java 色計算。彩度加重の36色相バケットから4段階パレットを作る `extractAppPalette(...)`、0〜100% の強度補間 `applyAppThemeStrength(...)`、暗い無彩色サーフェスの判定 `isDarkNeutralSurface(...)` など。`tests/java/.../ArtworkThemeColorsTest.java` で検証。
 - `ym_morphe/patches/src/main/kotlin/app/morphe/patches/music/layout/classicplayer/PlayerActionOverflowPatch.kt`
   - 三点メニューの登録箇所を `PlayerActionMenu.bind(...)` に差し替え、`@id/video_action_bar` を `PlayerActionRow` に置き換える。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/ArtworkGradientView.java`
@@ -87,7 +104,7 @@ Morphe でパッチを適用するときに **保存済みキャッシュのア�
   - YouTube Music の設定に「ym_morphe プレイヤー設定」を追加。背景のジャケット画像の割合を 0〜100% で調整。
   - 音声キャッシュの優先保持スイッチ、キャッシュ上限（プリセット6種＋数値入力）、保持基準の3項目、保存ボタンを追加。5項目は `CacheRetentionPreferences.saveAll(...)` で一括保存し、`NativeCacheRetention.applyPreferences(...)` で即時反映する。
   - 「推測データ削減量プレビュー」カードを追加。`CacheSavingsEstimator` による月間削減量・収容曲数・保護枠・警告を入力のたびに更新し、`CacheSavingsChartView` が上限別の比較を描画する。実測キャッシュ・再生履歴・空き容量は `ym-cache-ui-stats` スレッドで読み込んで UI へ反映する（UI スレッドはディスク I/O・ホストロックに触れない）。
-  - 「ジャケットの色をアプリ全体に反映」スイッチを追加し、スクロール背景を `ArtworkTheme.background(...)` で描画する。
+  - 「ジャケットの色をアプリ全体に反映」スイッチを追加し、スクロール背景を `ArtworkTheme.background(...)` で描画する。新エンジン（`appWideThemeEngine`）を選んだパッチでは、このスイッチの代わりに「アプリ全体のテーマへのジャケット色反映度」スライダー（`app_theme_color_strength`、0〜100%）を表示する。
   - Android 14 以降・パッケージ名変更後でも起動できるよう、設定画面への Intent を実行時に明示的なコンポーネントに変換する。SM-S942Q（クローン `ymverify`）で画面表示・プレビュー更新・`16 MB` 切替の即時適用を確認済み。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/CacheSavingsEstimator.java`
   - Android 非依存の純 Java 推測クラス。標準 256 MB・1曲平均 3.8 MB・基準曲 210 秒・最大保護 50 曲を定数化し、LRU ヒット率と優先保持の救済分から月間削減量を求める。`tests/java/.../CacheSavingsEstimatorTest.java` で検証。
@@ -107,7 +124,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 - ビルド成功、パッチ一覧は `ym_morphe` と `Move player action buttons into menu` の 2 件。
 - バンドルには `extensions/ym.mpe` のみを含み、他アプリ・他パッチの拡張を含まない。
 - 対象 APK への適用成功。公式 GmsCore support と同時適用し、CardView の elevation、元のプレイヤー子要素の順序・配置属性、および新規背景の挿入位置を検証。実際の Android での表示確認ではない。
-- `tests/check_layout_compat.py`、`tests/check_ym_morphe.py` でリソース・バンドル構成を検査。`tests/java/.../ArtworkBlurTest.java`、`ArtworkCropTest.java`、`ArtworkPaletteTest.java`、`CacheSavingsEstimatorTest.java` で計算を JVM 上で検査。
+- `tests/check_layout_compat.py`、`tests/check_ym_morphe.py` でリソース・バンドル構成を検査。`tests/java/.../ArtworkBlurTest.java`、`ArtworkCropTest.java`、`ArtworkPaletteTest.java`、`ArtworkThemeColorsTest.java`、`CacheSavingsEstimatorTest.java` で計算を JVM 上で検査。
 
 ## 未確認・制約
 - 実機/エミュレーター未接続のため、小さく残る症状が解消したか、元々のキュー表示時の重なり、設定画面の起動・設定保存、見た目、曲変更時のグラデーション追従、操作、横画面・小画面は未確認。

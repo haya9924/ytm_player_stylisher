@@ -32,6 +32,7 @@ public final class ArtworkTheme {
             };
     private static final Runnable APPLY = ArtworkTheme::apply;
     private static SharedPreferences preferences;
+    private static Context appContext;
     private static boolean lifecycleRegistered;
     private static boolean pending;
     private static boolean enabled;
@@ -44,6 +45,7 @@ public final class ArtworkTheme {
     private static int sampledSeed;
     private static boolean metadataArtwork;
     private static Bitmap albumTile;
+    private static int[] rawPixels;
     private static final int TILE_SIZE = 32;
     private static int canvas;
     private static int chrome;
@@ -85,6 +87,7 @@ public final class ArtworkTheme {
     /** Application startup hook. Keep the preference listener alive for this process. */
     public static synchronized void initialize(Context context) {
         Context application = context.getApplicationContext();
+        appContext = application;
         if (preferences == null) {
             preferences = application.getSharedPreferences(GradientSettingsActivity.PREFS, Context.MODE_PRIVATE);
             preferences.registerOnSharedPreferenceChangeListener(PREFERENCE_LISTENER);
@@ -155,6 +158,7 @@ public final class ArtworkTheme {
         sampled.clear();
         sampledGeneration = 0;
         sampledSeed = 0;
+        rawPixels = null;
         // The blurred player backdrop is derived from the same artwork, so it must not outlive it.
         ArtworkGradientView.dropCachedPlaybackArtwork();
         scheduleApply();
@@ -181,6 +185,11 @@ public final class ArtworkTheme {
             tile.getPixels(pixels, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE);
             int seed = ArtworkPalette.imageSeed(pixels);
             if (seed == 0) return false;
+            // Keep the raw pre-blur sample: the app theme derives its palette from it.
+            rawPixels = pixels;
+            if (AppThemeController.installed() && appContext != null) {
+                AppThemeController.updatePalette(appContext, ArtworkThemeColors.extractAppPalette(pixels));
+            }
             int[] soft = ArtworkBlur.blur(pixels, TILE_SIZE, 4, 3);
             for (int i = 0; i < soft.length; i++) soft[i] = ArtworkPalette.protectPlayerPixel(soft[i]);
             tile.setPixels(soft, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE);
@@ -217,7 +226,7 @@ public final class ArtworkTheme {
         boolean active;
         synchronized (ArtworkTheme.class) {
             pending = false;
-            active = enabled && (albumTile != null || hasArtwork);
+            active = !AppThemeController.installed() && enabled && (albumTile != null || hasArtwork);
             if (active) seed = albumTile != null ? sampledSeed : ArtworkPalette.nativeSeed(first, second);
         }
         int base = active ? ArtworkPalette.surfaceColor(seed, 100, false) : 0;

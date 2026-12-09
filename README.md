@@ -8,6 +8,7 @@ YouTube Music **9.30.53** 向けの Morphe パッチバンドルです。`ym_mor
 - 全画面・縮小中・ミニプレイヤーにジャケット由来のぼかし背景を追加
 - アプリ内設定でプレイヤー背景を調整（0%：テーマ色、100%：ぼかしたジャケット）。白いジャケットでも文字が読めるよう背景の明るさを補正
 - [ジャケットの色をアプリ全体に反映](ym_morphe/README.md#ジャケットの色をアプリ全体に反映)（初期オフ・再起動不要）。背景・バー・メニューはプレイヤーと異なるトーンに調整
+- [アプリ全体をジャケットデザインにする（新エンジン・実験的）](ym_morphe/README.md#アプリ全体をジャケットデザインにする新エンジン実験的)：Morphe のパッチオプション（初期オフ）。ジャケットから4段階のパレットを作り、画面全体・ナビバー・ツールバーへ反映します。設定で 0〜100% に調整でき、0% で無効になります
 - 「前回の再生を少ない通信で再開する（実験的）」：条件を満たす一時停止でのローカル復元後に、追加のキュー取得だけを省きます（パッチ設定、初期オフ）。
 - 音声キャッシュの優先保持と上限設定、データ削減量プレビュー（初期オン・パッチ設定不要）
 - 画面復帰時の再取得と曲変更時のクロスフェード
@@ -39,7 +40,7 @@ cd ym_morphe
 ./gradlew :patches:buildAndroid --no-daemon
 ```
 
-出力は `ym_morphe/patches/build/libs/patches-1.6.1.mpp` です。APK 自体は同梱していません。対応する正規の APK を別途用意してください。
+出力は `ym_morphe/patches/build/libs/patches-1.7.0.mpp` です。APK 自体は同梱していません。対応する正規の APK を別途用意してください。
 
 ### 依存関係
 
@@ -106,7 +107,7 @@ APK、解析したアプリのコード、クラッシュログ、SDK・ツー�
 ```bash
 python3 scripts/merge_patch_bundles.py \
   --base morphe-patches/patches/build/libs/patches-2.1.0.mpp \
-  --extra ym_morphe/patches/build/libs/patches-1.6.2.mpp \
+  --extra ym_morphe/patches/build/libs/patches-1.7.0.mpp \
   --output output/ym_morphe-merged-official.mpp \
   --d8 tools/android-sdk/build-tools/36.0.0/d8
 ```

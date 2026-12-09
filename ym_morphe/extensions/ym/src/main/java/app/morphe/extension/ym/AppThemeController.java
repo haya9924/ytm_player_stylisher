@@ -64,6 +64,11 @@ public final class AppThemeController {
             refreshAllNow();
         }
     };
+    private static final Runnable REAPPLY_CHROME = new Runnable() {
+        @Override public void run() {
+            reapplyChromeNow();
+        }
+    };
 
     /** Latest artwork palette; volatile because it is published from the artwork sampler thread. */
     private static volatile int[] rawPalette;
@@ -129,16 +134,17 @@ public final class AppThemeController {
 
     /**
      * Re-applies the theme chrome after the host app overwrites the bottom tab bar background
-     * ({@code Llmv;.r()V}) or the navigation bar color ({@code Lqhb;.d()V}) after {@code onCreate}.
+     * ({@code Llmv;.r()V}) or the window status bar color ({@code Lqhb;.d()V}) after {@code onCreate}.
      *
      * <p>The {@code lastSignature} short-circuit is deliberately bypassed: those host methods
-     * repaint the chrome with their own grey color without telling the controller, so only an
+     * repaint the chrome with their own colors without telling the controller, so only an
      * unconditional re-tint guarantees the theme color survives. Safe from any thread: the work is
      * hopped onto the main thread.
      */
     public static void reapplyChrome() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            MAIN.post(AppThemeController::reapplyChromeNow);
+            MAIN.removeCallbacks(REAPPLY_CHROME);
+            MAIN.post(REAPPLY_CHROME);
             return;
         }
         reapplyChromeNow();
@@ -192,8 +198,7 @@ public final class AppThemeController {
         @Override public void onActivityResumed(Activity activity) {
             if (activity == null) return;
             // Never attach to the extension's own settings activity: it is not host chrome.
-            if (activity.getClass().getName()
-                    .equals("app.morphe.extension.ym.GradientSettingsActivity")) {
+            if (GradientSettingsActivity.class.getName().equals(activity.getClass().getName())) {
                 return;
             }
             attach(activity);
@@ -288,6 +293,7 @@ public final class AppThemeController {
         }
         holder.layoutRoot = null;
         holder.layoutListener = null;
+        holder.layoutInstalled = false;
     }
 
     /** Coalesces bursts of fragment transactions into one refresh. */

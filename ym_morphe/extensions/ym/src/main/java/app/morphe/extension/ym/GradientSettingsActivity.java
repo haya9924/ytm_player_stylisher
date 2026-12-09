@@ -27,6 +27,8 @@ public final class GradientSettingsActivity extends Activity {
     static final String PREFS = "ym_morphe_settings";
     static final String STRENGTH = "artwork_color_strength";
     static final int DEFAULT_STRENGTH = 100;
+    static final String APP_THEME_STRENGTH = "app_theme_color_strength";
+    static final int DEFAULT_APP_THEME_STRENGTH = 100;
 
     /** Budget presets: value in MiB; 0 means the standard host budget. */
     private static final int[] PRESET_MIB = {0, 128, 256, 512, 1024, 2048};
@@ -93,17 +95,7 @@ public final class GradientSettingsActivity extends Activity {
         explanation.setText("0%：テーマの背景色　100%：ぼかしたジャケット画像。文字が読めるよう明るさを調整します。");
         layout.addView(explanation);
         ArtworkTheme.initialize(this);
-        Switch artworkTheme = new Switch(this);
-        artworkTheme.setText("ジャケットの色をアプリ全体に反映");
-        artworkTheme.setPadding(0, pad, 0, 0);
-        SharedPreferences preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
-        artworkTheme.setChecked(preferences.getBoolean(ArtworkTheme.ENABLED, false));
-        artworkTheme.setOnCheckedChangeListener((button, checked) ->
-                preferences.edit().putBoolean(ArtworkTheme.ENABLED, checked).apply());
-        layout.addView(artworkTheme);
-        TextView themeDescription = new TextView(this);
-        themeDescription.setText("再生中のジャケットに合わせて、アプリの背景やバーの色を変えます。プレイヤーとは明るさを変えて見分けやすくします。再起動は不要です。");
-        layout.addView(themeDescription);
+        addAppThemeStrengthSlider(layout, pad);
         PlaybackNetworkPolicy.initialize(this);
         Switch pills = new Switch(this);
         pills.setText("音声・動画の切り替えボタンを非表示");
@@ -140,6 +132,47 @@ public final class GradientSettingsActivity extends Activity {
         scroll.addView(layout);
         setContentView(scroll);
         if (state == null) layout.requestFocus();
+    }
+
+    /**
+     * 0–100% strength slider shared by both app-wide theme engines.
+     *
+     * <p>Dragging it applies the new strength immediately, so no restart is needed. The stored
+     * preference is the only value written; each engine derives its own default when it is still
+     * absent (the legacy engine keeps its switch semantics, the restored engine stays at 100%).
+     */
+    private void addAppThemeStrengthSlider(LinearLayout layout, int pad) {
+        TextView heading = new TextView(this);
+        heading.setText("アプリ全体のテーマへのジャケット色反映度");
+        heading.setPadding(0, pad, 0, 0);
+        layout.addView(heading);
+        TextView value = new TextView(this);
+        value.setPadding(0, pad / 2, 0, 0);
+        layout.addView(value);
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(100);
+        int initial = AppThemeController.installed()
+                ? AppThemeController.getStrength(this)
+                : ArtworkTheme.getStrength(this);
+        seek.setProgress(Math.max(0, Math.min(100, initial)));
+        value.setText(seek.getProgress() + "%");
+        seek.setContentDescription("アプリ全体のテーマへのジャケット色反映度");
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText(progress + "%");
+                if (!fromUser) return;
+                // The legacy engine reacts to the preference change notification on its own.
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putInt(APP_THEME_STRENGTH, progress).apply();
+                if (AppThemeController.installed()) AppThemeController.refreshAllLater();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        layout.addView(seek);
+        TextView explanation = new TextView(this);
+        explanation.setText("0%：標準の黒背景　100%：ホーム・ナビバー・アプリ全体にジャケット色を反映します。再起動は不要です。");
+        layout.addView(explanation);
     }
 
     /**

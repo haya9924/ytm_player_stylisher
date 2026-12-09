@@ -1,7 +1,6 @@
 package app.morphe.patches.music.layout.classicplayer
 
 import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
@@ -15,9 +14,15 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 
 private const val ARTWORK_THEME = "Lapp/morphe/extension/ym/ArtworkTheme;"
+private const val APP_THEME = "Lapp/morphe/extension/ym/AppThemeController;"
 
-/** Version-specific, fail-closed native artwork palette hook. */
-internal fun installArtworkPaletteHooks() {
+/**
+ * Version-specific, fail-closed native artwork palette hook.
+ *
+ * When [appWideThemeEngine] is true the restored app-wide theme engine must know that it is
+ * installed before the first Activity is themed, so the startup hook marks it first.
+ */
+internal fun installArtworkPaletteHooks(appWideThemeEngine: Boolean = false) {
     val sample = Fingerprint(
         definingClass = "Lrtw;", name = "a", returnType = "V", parameters = listOf("Lqhq;"),
         filters = listOf(
@@ -105,6 +110,10 @@ internal fun installArtworkPaletteHooks() {
     val returns = startup.implementation!!.instructions.withIndex().filter { it.value.opcode == Opcode.RETURN_VOID }
     check(returns.isNotEmpty()) { "Missing application startup return" }
     returns.asReversed().forEach {
-        startup.addInstruction(it.index, "invoke-static/range {p0 .. p0}, $ARTWORK_THEME->initialize(Landroid/content/Context;)V")
+        val startupHook = buildString {
+            if (appWideThemeEngine) appendLine("invoke-static {}, $APP_THEME->markInstalled()V")
+            appendLine("invoke-static/range {p0 .. p0}, $ARTWORK_THEME->initialize(Landroid/content/Context;)V")
+        }
+        startup.addInstructions(it.index, startupHook)
     }
 }

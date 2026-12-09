@@ -16,7 +16,9 @@
 
 ## ジャケットの色をアプリ全体に反映
 
-YouTube Music の設定 → **ym_morphe プレイヤー設定** → **ジャケットの色をアプリ全体に反映** をオンにしてください（初期設定はオフ、再起動不要）。再生中のジャケットの配色に合わせて、ホーム・探索・ライブラリ・検索・作品ページ・設定などの背景、ナビゲーションバーやメニューの色が変わります。画面の背景とバー・メニューは少し異なる色にし、プレイヤーより落ち着いた配色にしています。画像やボタンの意味を示す色は変更しません。オフ、または再生中のジャケット色がないときは標準の配色に戻ります。
+YouTube Music の設定 → **ym_morphe プレイヤー設定** → **アプリ全体のテーマへのジャケット色反映度** を 0% より上にしてください（初期設定は 0%、再起動不要。以前の「ジャケットの色をアプリ全体に反映」スイッチをオンにしていた場合は 100% から始まります）。再生中のジャケットの配色に合わせて、ホーム・探索・ライブラリ・検索・作品ページ・設定などの背景、ナビゲーションバーやメニューの色が変わります。画面の背景とバー・メニューは少し異なる色にし、プレイヤーより落ち着いた配色にしています。画像やボタンの意味を示す色は変更しません。0%、または再生中のジャケット色がないときは標準の配色に戻ります。
+
+反映度は 0〜100% で調整でき、0% にすると塗装をやめて標準の配色に戻ります。プレイヤー背景の「ジャケット色への寄せ具合」とは別の、アプリ全体用のスライダーです。
 
 1.6.1 の修正で、次の箇所も同じ配色に追従します。
 
@@ -32,6 +34,16 @@ YouTube Music の設定 → **ym_morphe プレイヤー設定** → **ジャケ�
 白や明るいジャケットでは、背景の明るさを抑えて、白い曲名・アーティスト名や操作アイコンを読みやすくします。ジャケット画像そのものは暗くなりません。この補正はアプリ全体の配色をオフにしていても働きます。既存の 0〜100% スライダーは、プレイヤーに表示するぼかしの割合だけを調整します。
 
 白いジャケットでの表示、色の切り替え、設定をオフにしたときの復帰は Android 13 の検証用アプリで確認しています。YouTube Music 9.30.53 の APK には適用し、配色リソースと DEX フックを検査しています。本体の再生・画面操作は arm64 実機で未確認です。
+
+## アプリ全体をジャケットデザインにする（新エンジン・実験的）
+
+Morphe でパッチを適用するときに **アプリ全体をジャケットデザインにする（新エンジン・実験的）** を選ぶと、上の実装に代えて、別実装のアプリ全体テーマを使います（初期状態では未選択）。設定画面の構成は同じで、反映度スライダーも共通です。
+
+- 再生中のジャケットの 32×32 サンプルから、彩度の高い色域を選んで上・中・下・ナビゲーションバーの4段階パレットを作ります。ホームのアンビエント背景は反映度に応じて弱め、ツールバー・タブ列・作品ページのヘッダー・スクリムなどは同じ色系に揃えます。
+- YouTube Music の設定 → **ym_morphe プレイヤー設定** → **アプリ全体のテーマへのジャケット色反映度**（0〜100%、初期値 100%）で強さを変えられます。0% にすると標準の黒背景へ戻ります。再起動は不要です。
+- このオプションを選ぶと、リソースを差し替える配色フック（Litho・`TabLayout`・XML の背景）は無効になり、新しいエンジンが表示中の View 階層を直接塗ります。そのため、ポップアップメニューやダイアログなど、従来実装が個別に追従していた一部の画面は対象外です。
+- プレイヤー側（ぼかし背景・白いジャケットでの文字の読みやすさ）は従来どおり動作します。作品ページの本文やポップアップメニューなど、View 階層の走査では届かない一部のサーフェスは対象外です。
+- SM-S942Q（Android 17、クローンパッケージ）で確認済み：ホーム・検索・ライブラリの背景、ツールバー、下部タブ、ナビゲーションバーがジャケット色に追従し、曲を変えると配色も変わります。設定の反映度は 100% / 50% / 0% とも即時反映され、0% では画面遷移後も標準の黒背景に戻ります（既定のオプション無効時に変化がないことも確認）。
 
 ## 音声・動画の切り替えボタンを非表示
 YouTube Music の設定から「ym_morphe プレイヤー設定」を開き、「音声・動画の切り替えボタンを非表示」をオンにしてアプリを再起動してください。初期設定はオフです。表示を戻すにはオフにして再起動してください。プレイヤー上部のボタンだけを隠し、再生モードは変更しません。1.6.1 では中央の余白を残し、折りたたみボタンと三点メニューが左右の端から内側へ寄らないように修正しました。
@@ -75,6 +87,14 @@ Morphe でパッチを適用するときに **保存済みキャッシュのア�
   - `player_page` 直下で、元の `player_page_background` の直後、scrim や操作部の手前に非操作の背景 View を追加。ホストが非表示化・型参照する元の背景は変更しない。
   - 1.3.0 の `ryc.B()` への補間変更は他の画面状態にも影響し得るため削除し、元の計算を維持。
   - `installArtworkBackgroundHooks()` で `TabLayout.setBackgroundColor` を配色ラッパーへ差し替え。
+- `ym_morphe/patches/src/main/kotlin/app/morphe/patches/music/layout/classicplayer/ThemeHooks.kt`
+  - 任意のパッチオプション **アプリ全体をジャケットデザインにする（新エンジン・実験的）** が有効なときだけ `installThemeHooks()` を呼ぶ。`MusicActivity.onCreate` の全正常リターンで `AppThemeController.attach(Activity)` を、`Llmv;.r()V`（`TAGmusic_onboarding_genre_selection` で特定）と `Lqhb;.d()V` の全正常リターンで `AppThemeController.reapplyChrome()` を呼ぶ。
+- `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/AppThemeController.java`
+  - 以前の作業ツリー（`archive/theme-assimilation`、未マージのまま削除）から復元したアプリ全体テーマの実行時エンジン。表示中の View 階層を1回走査し、`watch_while_layout_wrapper`・`pivot_bar`・ナビゲーションバー・`background_scrim`・ツールバー・作品ページのヘッダーなどを4段階のパレットで塗る。`WeakHashMap` で元の背景・alpha・tint を保持し、反映度を 0% にするとすべて戻す。最後に取得したパレットは保存され、再生を止めても新しいジャケットが来るまで（または 0% にするまで）維持される。
+  - ジャケットの 32×32 生サンプルは `ArtworkTheme` から `updatePalette(...)` で受け取る。以前の色は `last_theme_*_color` に保存し、コールドスタート時に復元する。
+  - このエンジンが有効な間は `ArtworkTheme` 側のアプリ全体配色（`canvas`/`chrome`/`raised`）と、Litho・`TabLayout`・XML 背景の差し替えフックは無効になり、二重塗りを避ける。
+- `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/ArtworkThemeColors.java`
+  - Android 非依存の純 Java 色計算。彩度加重の36色相バケットから4段階パレットを作る `extractAppPalette(...)`、0〜100% の強度補間 `applyAppThemeStrength(...)`、暗い無彩色サーフェスの判定 `isDarkNeutralSurface(...)` など。`tests/java/.../ArtworkThemeColorsTest.java` で検証。
 - `ym_morphe/patches/src/main/kotlin/app/morphe/patches/music/layout/classicplayer/PlayerActionOverflowPatch.kt`
   - 三点メニューの登録箇所を `PlayerActionMenu.bind(...)` に差し替え、`@id/video_action_bar` を `PlayerActionRow` に置き換える。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/ArtworkGradientView.java`
@@ -87,7 +107,7 @@ Morphe でパッチを適用するときに **保存済みキャッシュのア�
   - YouTube Music の設定に「ym_morphe プレイヤー設定」を追加。背景のジャケット画像の割合を 0〜100% で調整。
   - 音声キャッシュの優先保持スイッチ、キャッシュ上限（プリセット6種＋数値入力）、保持基準の3項目、保存ボタンを追加。5項目は `CacheRetentionPreferences.saveAll(...)` で一括保存し、`NativeCacheRetention.applyPreferences(...)` で即時反映する。
   - 「推測データ削減量プレビュー」カードを追加。`CacheSavingsEstimator` による月間削減量・収容曲数・保護枠・警告を入力のたびに更新し、`CacheSavingsChartView` が上限別の比較を描画する。実測キャッシュ・再生履歴・空き容量は `ym-cache-ui-stats` スレッドで読み込んで UI へ反映する（UI スレッドはディスク I/O・ホストロックに触れない）。
-  - 「ジャケットの色をアプリ全体に反映」スイッチを追加し、スクロール背景を `ArtworkTheme.background(...)` で描画する。
+  - 「アプリ全体のテーマへのジャケット色反映度」スライダー（`app_theme_color_strength`、0〜100%）を追加し、スクロール背景を `ArtworkTheme.background(...)` で描画する。新旧どちらのエンジンでも同じスライダーを使い、旧エンジンは `ArtworkPalette.surfaceColor(...)` の100%色を標準の暗色へ補間する（0% は塗装しない）。`app_theme_color_strength` が未設定のときの初期値は、旧エンジンでは以前のスイッチ（`artwork_app_theme`）を引き継ぎ、新エンジンでは 100%。
   - Android 14 以降・パッケージ名変更後でも起動できるよう、設定画面への Intent を実行時に明示的なコンポーネントに変換する。SM-S942Q（クローン `ymverify`）で画面表示・プレビュー更新・`16 MB` 切替の即時適用を確認済み。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/CacheSavingsEstimator.java`
   - Android 非依存の純 Java 推測クラス。標準 256 MB・1曲平均 3.8 MB・基準曲 210 秒・最大保護 50 曲を定数化し、LRU ヒット率と優先保持の救済分から月間削減量を求める。`tests/java/.../CacheSavingsEstimatorTest.java` で検証。
@@ -107,7 +127,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 - ビルド成功、パッチ一覧は `ym_morphe` と `Move player action buttons into menu` の 2 件。
 - バンドルには `extensions/ym.mpe` のみを含み、他アプリ・他パッチの拡張を含まない。
 - 対象 APK への適用成功。公式 GmsCore support と同時適用し、CardView の elevation、元のプレイヤー子要素の順序・配置属性、および新規背景の挿入位置を検証。実際の Android での表示確認ではない。
-- `tests/check_layout_compat.py`、`tests/check_ym_morphe.py` でリソース・バンドル構成を検査。`tests/java/.../ArtworkBlurTest.java`、`ArtworkCropTest.java`、`ArtworkPaletteTest.java`、`CacheSavingsEstimatorTest.java` で計算を JVM 上で検査。
+- `tests/check_layout_compat.py`、`tests/check_ym_morphe.py` でリソース・バンドル構成を検査。`tests/java/.../ArtworkBlurTest.java`、`ArtworkCropTest.java`、`ArtworkPaletteTest.java`、`ArtworkThemeColorsTest.java`、`CacheSavingsEstimatorTest.java` で計算を JVM 上で検査。
 
 ## 未確認・制約
 - 実機/エミュレーター未接続のため、小さく残る症状が解消したか、元々のキュー表示時の重なり、設定画面の起動・設定保存、見た目、曲変更時のグラデーション追従、操作、横画面・小画面は未確認。

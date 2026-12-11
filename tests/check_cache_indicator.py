@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Check the cache-saved indicator hook in a patched APK.
+"""Check the cache-download indicator hook in a patched APK.
 
 Usage: python3 tests/check_cache_indicator.py PATCHED_APK EXPECTED
 
 EXPECTED is "on" when the ym_morphe patch was applied with cacheSavedIndicator=true and "off"
 otherwise. The indicator draws into the player page's ViewOverlay, so this only inspects DEX:
 the extension class must always ship in the bundle, while the attach call exists exactly once
-when the option was enabled.
+when the option was enabled. The mark is one static white download glyph, so the retired
+circle+check drawable and its blink animator must be gone from the shipped class, and the retired
+dark-pill badge class must not ship at all.
 """
 import os
 import re
@@ -21,6 +23,8 @@ sdk = Path(os.environ.get('ANDROID_HOME', root / 'tools/android-sdk'))
 dexdump = sdk / 'build-tools/36.0.0/dexdump'
 attach = 'Lapp/morphe/extension/ym/CacheSavedIndicator;.attach:(Landroid/view/View;)V'
 indicator = 'Lapp/morphe/extension/ym/CacheSavedIndicator;'
+retired_badge = 'Lapp/morphe/extension/ym/OverflowCacheBadge;'
+blink = 'Landroid/animation/ValueAnimator;'
 inflate = "onFinishInflate"
 lookup = 'WatchWhileLayout;.findViewById:(I)Landroid/view/View;'
 instruction = re.compile(r'\|[0-9a-f]{4}: ')
@@ -41,6 +45,28 @@ with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as directory
         path.unlink()
 
 assert any(indicator in dump for _, dump in classes), f'{apk}: extension class missing'
+assert not any(retired_badge in dump for _, dump in classes), \
+    f'{apk}: the retired dark-pill badge class must not ship'
+
+# The shipped indicator must be the static download glyph only: no blink animator at all, and no
+# retired filled circle+check (its Path.FillType.EVEN_ODD) in the drawable.
+found = 0
+retired_fill = 'Landroid/graphics/Path$FillType;'
+for _, dump in classes:
+    lines = dump.splitlines()
+    heads = [i for i, line in enumerate(lines) if 'Class descriptor' in line]
+    for position, head in enumerate(heads):
+        if 'Lapp/morphe/extension/ym/CacheSavedIndicator' not in lines[head]:
+            continue
+        if indicator in lines[head]:
+            found += 1
+        end = heads[position + 1] if position + 1 < len(heads) else len(lines)
+        body = '\n'.join(lines[head:end])
+        assert blink not in body, f'{apk}: the blink animator must be removed from the indicator'
+        assert retired_fill not in body, \
+            f'{apk}: the retired circle+check drawable must be gone (Path.FillType still referenced)'
+assert found == 1, f'{apk}: expected exactly one indicator class, found {found}'
+
 
 hooks = [(name, dump) for name, dump in classes if attach in dump]
 calls = sum(dump.count(attach) for _, dump in classes)

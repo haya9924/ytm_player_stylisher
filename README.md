@@ -11,6 +11,7 @@ YouTube Music **9.30.53** 向けの Morphe パッチバンドルです。`ym_mor
 - [アプリ全体をジャケットデザインにする（新エンジン・実験的）](ym_morphe/README.md#アプリ全体をジャケットデザインにする新エンジン実験的)：Morphe のパッチオプション（初期オフ）。ジャケットから4段階のパレットを作り、画面全体・ナビバー・ツールバーへ反映します。どちらのエンジンでも同じ反映度スライダーで 0〜100% に調整できます
 - 「前回の再生を少ない通信で再開する（実験的）」：条件を満たす一時停止でのローカル復元後に、追加のキュー取得だけを省きます（パッチ設定、初期オフ）。
 - 音声キャッシュの優先保持と上限設定、データ削減量プレビュー（初期オン・パッチ設定不要）
+- [保存済みキャッシュのダウンロードアイコン](ym_morphe/README.md#保存済みキャッシュのダウンロードアイコン実験的)：優先保持で実際にキャッシュに残っている曲だけ、三点ボタンの左に白いダウンロードアイコンを表示（パッチ設定、初期オン）
 - 画面復帰時の再取得と曲変更時のクロスフェード
 - [再生優先（実験的・初期オフ）](ym_morphe/NETWORK_PRIORITY.md)：再生準備・バッファ不足時に別曲の新規先読みを控える
 
@@ -40,7 +41,7 @@ cd ym_morphe
 ./gradlew :patches:buildAndroid --no-daemon
 ```
 
-出力は `ym_morphe/patches/build/libs/patches-1.7.0.mpp` です。APK 自体は同梱していません。対応する正規の APK を別途用意してください。
+出力は `ym_morphe/patches/build/libs/patches-1.8.0.mpp` です。APK 自体は同梱していません。対応する正規の APK を別途用意してください。
 
 ### 依存関係
 
@@ -76,6 +77,8 @@ java -cp /tmp/ym-player-tests app.morphe.extension.ym.ArtworkPaletteTest
 - `tests/check_ym_morphe.py`：ビルドしたバンドルとパッチ適用済み APK を検査
 - `tests/check_artwork_theme.py AAPT2 PATCHED_APK SMALI_DIRECTORY`：適用後 APK と `apktool d -r` の出力から配色リソース・DEX フックを検査
 - `bash tests/emulator/artwork/build.sh output/artwork-theme`：同じ配色クラスを使う Android 検証用 APK をビルド。起動すると切り替え・標準色への復帰・白ジャケットの検査を自動実行
+- `tests/check_cache_indicator.py PATCHED_APK on|off`：適用後 DEX で、アイコン attach が `WatchWhileLayout.onFinishInflate` の最後に 1 回だけ入ることを検査（`off` では未挿入）。あわせて、点滅機構（`ValueAnimator`）が残っていないこと、廃止した `OverflowCacheBadge` が同梱されていないことを確認
+- `bash tests/emulator/cache-icon/build.sh output/cache-icon`：本番の `CacheSavedIndicator` をリフレクションで生成し、`glyphBounds` が返す位置に本番 Drawable を描く Android 検証用 APK をビルド。9.30.53 の上部ボタン列を再現した行で、24dp のアイコン枠・三点アイコン枠の左への配置・キャストやピルとの非重複を起動時に assert し、描けない行（隣が小さい・画面外）も確認する
 - `tests/check_player_action_overflow.py ORIGINAL OVERFLOW STYLING BOTH`：元 APK と3通りの適用後 APK を比較し、操作行と三点ボタンの変更が移動パッチを選択したときだけ入ることを検査
 - `tests/check_layout_compat.py ORIGINAL_DECODED PATCHED_DECODED`：apktool で展開した元 APK と適用後 APK の背景位置・描画順のリソースを比較
 - `tests/java/.../CacheSavingsEstimatorTest.java`：キャッシュ上限・優先保持の削減量推測を JVM 上で検査
@@ -107,7 +110,7 @@ APK、解析したアプリのコード、クラッシュログ、SDK・ツー�
 ```bash
 python3 scripts/merge_patch_bundles.py \
   --base morphe-patches/patches/build/libs/patches-2.1.0.mpp \
-  --extra ym_morphe/patches/build/libs/patches-1.7.0.mpp \
+  --extra ym_morphe/patches/build/libs/patches-1.8.0.mpp \
   --output output/ym_morphe-merged-official.mpp \
   --d8 tools/android-sdk/build-tools/36.0.0/d8
 ```

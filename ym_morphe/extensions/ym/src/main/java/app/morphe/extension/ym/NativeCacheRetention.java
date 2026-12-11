@@ -738,7 +738,7 @@ public final class NativeCacheRetention {
     public static final int RETENTION_INELIGIBLE = 13;
     /** The track is held in the cache by this patch's capacity preference. */
     public static final int RETENTION_ACTIVE = 14;
-    /** As {@link #RETENTION_ACTIVE}, but retention only just started, so the mark may blink. */
+    /** As {@link #RETENTION_ACTIVE}, but retention only just started; diagnostics only. */
     public static final int RETENTION_JUST_STARTED = 15;
 
     private static final int HINT_STATE_MASK = 0xF;

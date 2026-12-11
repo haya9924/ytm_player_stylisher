@@ -187,21 +187,25 @@ public final class CacheIconPreviewActivity extends Activity {
                 int[] pagePosition = new int[2];
                 row.menu.getLocationInWindow(menuPosition);
                 row.page.getLocationInWindow(pagePosition);
-                int centerX = menuPosition[0] - pagePosition[0] + row.menu.getWidth() / 2;
-                int centerY = menuPosition[1] - pagePosition[1] + row.menu.getHeight() / 2;
+                int menuLeft = menuPosition[0] - pagePosition[0];
+                int menuTop = menuPosition[1] - pagePosition[1];
 
                 android.graphics.Rect bounds = place(row);
                 require(bounds.width() == icon, "width " + bounds.width() + " != " + icon);
                 require(bounds.height() == icon, "height " + bounds.height() + " != " + icon);
-                int expectedRight = centerX - icon / 2;
-                int expectedTop = centerY - icon / 2;
-                require(bounds.right == expectedRight, "right " + bounds.right
-                        + " != " + expectedRight);
+                // Same symmetric rounding as the production glyphBounds.
+                int expectedLeft = menuLeft
+                        + Math.round((row.menu.getWidth() - 3f * icon) / 2f);
+                int expectedTop = menuTop
+                        + Math.round((row.menu.getHeight() - icon) / 2f);
+                require(bounds.left == expectedLeft, "left " + bounds.left
+                        + " != " + expectedLeft);
                 require(bounds.top == expectedTop, "top " + bounds.top + " != " + expectedTop);
-                int menuIconLeft = centerX - icon / 2;
+                int menuIconLeft = menuLeft + Math.round((row.menu.getWidth() - icon) / 2f);
                 require(bounds.right <= menuIconLeft, "overlaps the three-dot icon box");
-                Log.i(TAG, "row " + i + ": glyph " + bounds + " (centre " + centerX + "/"
-                        + centerY + ", " + row.caption + ")");
+                Log.i(TAG, "row " + i + ": glyph " + bounds + " at density "
+                        + density + " (menu " + menuLeft + "/" + menuTop + ", "
+                        + row.caption + ")");
             } catch (Throwable throwable) {
                 Throwable cause = throwable.getCause() != null ? throwable.getCause() : throwable;
                 if (!failed) {

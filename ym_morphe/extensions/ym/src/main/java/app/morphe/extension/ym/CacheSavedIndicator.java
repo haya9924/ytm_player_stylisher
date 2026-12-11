@@ -314,13 +314,15 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
         int pageX = pagePosition[0];
         int pageY = pagePosition[1];
         int size = dp(ICON_DP);
-        int centerX = menuPosition[0] - pageX + menu.getWidth() / 2;
-        int centerY = menuPosition[1] - pageY + menu.getHeight() / 2;
+        int menuLeft = menuPosition[0] - pageX;
+        int menuTop = menuPosition[1] - pageY;
         // The glyph fills the 24dp gap between the neighbouring icon box and the three-dot's own
-        // 24dp icon box, which is the only free room the 9.30.53 row has at stock icon sizes.
-        int left = centerX - size / 2 - size;
+        // 24dp icon box, which is the only free room the 9.30.53 row has at stock icon sizes. The
+        // rounding is symmetric so odd pixel sizes at fractional densities (450dpi, 410dpi, ...)
+        // stay centred instead of drifting a pixel into the neighbour.
+        int left = menuLeft + Math.round((menu.getWidth() - 3f * size) / 2f);
         int right = left + size;
-        int top = centerY - size / 2;
+        int top = menuTop + Math.round((menu.getHeight() - size) / 2f);
         if (left < 0 || top < 0 || right > page.getWidth() || top + size > page.getHeight()) {
             return false;
         }
@@ -348,8 +350,9 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
             int childLeft = childPosition[0] - pageX;
             int childTop = childPosition[1] - pageY;
             // A standard 24 dp icon sits in the middle of a 48 dp target, so a quarter of the
-            // smaller side is the most a drawn glyph can reach.
-            int inset = Math.min(child.getWidth(), child.getHeight()) / 4;
+            // smaller side is the most a drawn glyph can reach. Rounded, so odd pixel sizes at
+            // fractional densities do not drift a pixel into the candidate rect.
+            int inset = Math.round(Math.min(child.getWidth(), child.getHeight()) / 4f);
             int iconLeft = childLeft + inset;
             int iconRight = childLeft + child.getWidth() - inset;
             int iconTop = childTop + inset;

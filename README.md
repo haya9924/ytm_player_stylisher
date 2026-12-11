@@ -78,7 +78,7 @@ java -cp /tmp/ym-player-tests app.morphe.extension.ym.ArtworkPaletteTest
 - `tests/check_artwork_theme.py AAPT2 PATCHED_APK SMALI_DIRECTORY`：適用後 APK と `apktool d -r` の出力から配色リソース・DEX フックを検査
 - `bash tests/emulator/artwork/build.sh output/artwork-theme`：同じ配色クラスを使う Android 検証用 APK をビルド。起動すると切り替え・標準色への復帰・白ジャケットの検査を自動実行
 - `tests/check_cache_indicator.py PATCHED_APK on|off`：適用後 DEX で、アイコン attach が `WatchWhileLayout.onFinishInflate` の最後に 1 回だけ入ることを検査（`off` では未挿入）。あわせて、点滅機構（`ValueAnimator`）が残っていないこと、廃止した `OverflowCacheBadge` が同梱されていないことを確認
-- `bash tests/emulator/cache-icon/build.sh output/cache-icon`：本番の `CacheSavedIndicator` をリフレクションで生成し、`glyphBounds` が返す位置に本番 Drawable を描く Android 検証用 APK をビルド。9.30.53 の上部ボタン列を再現した行で、24dp のアイコン枠・三点アイコン枠の左への配置・キャストやピルとの非重複を起動時に assert し、描けない行（隣が小さい・画面外）も確認する
+- `bash tests/emulator/cache-icon/build.sh output/cache-icon`：本番の `CacheSavedIndicator` をリフレクションで生成し、`glyphBounds` が返す位置に本番 Drawable を描く Android 検証用 APK をビルド。9.30.53 の上部ボタン列を再現した行で、24dp のアイコン枠・三点アイコン枠の左への配置・キャストやピルとの非重複を起動時に assert し、描けない行（隣が小さい・画面外）も確認する。`wm density` を切り替えて端数密度（450 dpi など）でも確認できる
 - `tests/check_player_action_overflow.py ORIGINAL OVERFLOW STYLING BOTH`：元 APK と3通りの適用後 APK を比較し、操作行と三点ボタンの変更が移動パッチを選択したときだけ入ることを検査
 - `tests/check_layout_compat.py ORIGINAL_DECODED PATCHED_DECODED`：apktool で展開した元 APK と適用後 APK の背景位置・描画順のリソースを比較
 - `tests/java/.../CacheSavingsEstimatorTest.java`：キャッシュ上限・優先保持の削減量推測を JVM 上で検査

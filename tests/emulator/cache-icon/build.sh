@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Produce an x86-compatible APK that renders the production cache download icon without Gradle.
 #
-# The activity builds two fake player top rows, asks the real CacheSavedIndicator for its bounds
-# (reflection, private ctor + glyphBounds), asserts the 24dp size and the 48dp row-slot placement,
-# and draws the real overlay drawable so a screenshot shows what the player will show.
+# The activity builds rows shaped like the 9.30.53 top controls (48dp collapse button, 48dp spacer,
+# the weighted audio/video pill container, the 48dp cast container and the 48dp three-dot), asks the
+# real CacheSavedIndicator for its bounds (reflection, private ctor + glyphBounds), asserts the 24dp
+# size and the placement in the 24dp gap left of the three-dot's icon box, asserts that the rows
+# which must not draw stay empty, and draws the real overlay drawable so a screenshot shows what the
+# player will show. Run it at several densities (e.g. `adb shell wm density 450`) to cover fractional
+# densities.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)

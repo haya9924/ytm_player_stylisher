@@ -7,13 +7,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.LinearInterpolator;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 
@@ -22,33 +18,36 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Non-interactive "this track is kept in the cache" hint in the fullscreen player's upper-right area.
+ * Non-interactive "this track is kept in the cache" download icon in the fullscreen player's
+ * upper-right area.
  *
  * <p>It is a {@link Drawable} in the player page's {@link View#getOverlay() overlay}, which means
  * nothing in the native hierarchy is reparented, resized, reordered, restyled, or made clickable,
- * and no native listener, drawable or visibility is touched. The drawing sits on the same line as,
- * and immediately left of, the stock three-dot button, in the gap before the cast button, so the
- * row's height, order and tap targets stay exactly as the app laid them out.
+ * and no native listener, drawable or visibility is touched. The icon is a plain white glyph in a
+ * stock 24dp icon box, drawn just left of the three-dot button's own icon box, so it lines up with
+ * the neighbouring row icons (three-dot, cast, chevron) at their own size and weight instead of
+ * introducing a badge, pill or background.
+ *
+ * <p>The glyph is YouTube Music's own download vector ({@code yt_fill_download_vd_theme_24},
+ * drawn from the same 24 unit path data in the same plain white), not the "downloaded" circle with
+ * a check. It is static: there is no fade, pulse or blink, and the same glyph is drawn for as long
+ * as the track is retained.
  *
  * <p>The glyph only follows {@link NativeCacheRetention#retentionSnapshot()}: the track is preferred
  * for the playing account, the cache the player is currently using (account-scoped or the
  * device-wide shared one) recently answered for it as an audio-only entry, and nothing has evicted
- * it since. A track that merely came out of the cache without that preference stays hidden, and
- * the hint blinks a few times when retention for the track has just started. It is not an offline
- * download, not a whole track and not a measured byte saving.
+ * it since. A track that merely came out of the cache without that preference stays hidden. It is
+ * not an offline download, not a whole track and not a measured byte saving.
  */
 public final class CacheSavedIndicator implements Runnable, View.OnAttachStateChangeListener,
         ViewTreeObserver.OnPreDrawListener {
     /** The stock three-dot button on 9.30.53, the same id the action-row patch pins. */
     private static final int CONTEXTUAL_MENU = 0x7f0b02db;
     private static final long POLL_MS = 500L;
-    /** Three quick dim-and-brighten pulses when retention for the track has just started. */
-    private static final int BLINK_MAX_ALPHA = 0xFF;
-    private static final int BLINK_MIN_ALPHA = 0x33;
-    private static final long BLINK_HALF_CYCLE_MS = 280L;
-    private static final int BLINK_REPEAT_COUNT = 5;
     /** Slower loop while no retained track can exist yet (retention off, or nothing preferred). */
     private static final long IDLE_POLL_MS = 2_000L;
+    /** The icon box: the same 24dp a stock row icon draws into. */
+    private static final int ICON_DP = 24;
     /**
      * Diagnostic-only classifications reported when the signal exists but cannot be drawn.
      * Package-private so {@link DataSavingDiagnostics} can name them instead of duplicating them.
@@ -78,8 +77,6 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
     private boolean scheduled;
     private boolean overlayAdded;
     private int lastReported = -1;
-    private ValueAnimator blink;
-    private long lastBlinkToken;
     private ViewTreeObserver observer;
 
     private CacheSavedIndicator(View page) {
@@ -88,7 +85,7 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
 
     /**
      * Attaches at most one indicator per player page. Repeated binds reuse the live one, so a
-     * rebuilt player page still gets a single hint; its anchor is re-checked on the next pre-draw
+     * rebuilt player page still gets a single icon; its anchor is re-checked on the next pre-draw
      * or poll.
      */
     public static void attach(View page) {
@@ -105,7 +102,7 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
             }
             indicator.start();
         } catch (RuntimeException ignored) {
-            // The hint is optional; the native player keeps working untouched.
+            // The icon is optional; the native player keeps working untouched.
         }
     }
 
@@ -173,7 +170,7 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
             int state = NativeCacheRetention.snapshotState(snapshot);
             if (overlayAdded || isRetained(state)) {
                 try {
-                    refresh(state, NativeCacheRetention.snapshotToken(snapshot));
+                    refresh(state);
                 } catch (RuntimeException ignored) {
                     removeOverlay();
                 }
@@ -192,12 +189,10 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
 
     /** Shows the glyph only for a confirmed current track while the native button row is visible. */
     private void refresh() {
-        long snapshot = retentionSnapshot();
-        refresh(NativeCacheRetention.snapshotState(snapshot),
-                NativeCacheRetention.snapshotToken(snapshot));
+        refresh(NativeCacheRetention.snapshotState(retentionSnapshot()));
     }
 
-    private void refresh(int state, long token) {
+    private void refresh(int state) {
         // The signal is checked before the view tree is touched: this also runs on every pre-draw.
         if (!isRetained(state)) {
             report(state);
@@ -226,7 +221,6 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
             } catch (RuntimeException ignored) {
                 overlayAdded = false;
             }
-            syncBlink(state, token);
             return;
         }
         // Only a real move redraws: this runs inside onPreDraw, so an unconditional invalidation
@@ -235,76 +229,12 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
             drawable.setBounds(visible);
             drawable.invalidateSelf();
         }
-        syncBlink(state, token);
     }
 
-    /** True for both retained states, so the glyph is shown while retention holds. */
+    /** True for both retained states; the same static glyph is drawn for either one. */
     private static boolean isRetained(int state) {
         return state == NativeCacheRetention.RETENTION_ACTIVE
                 || state == NativeCacheRetention.RETENTION_JUST_STARTED;
-    }
-
-    /**
-     * Blinks once per retention start: three short pulses, then it stays steady and never touches
-     * the glyph again, so a static player keeps drawing nothing.
-     */
-    private void syncBlink(int state, long token) {
-        // A different retained track must not inherit the previous one's blink.
-        if (blink != null && token != lastBlinkToken) stopBlink();
-        if (state != NativeCacheRetention.RETENTION_JUST_STARTED || !overlayAdded) return;
-        if (token == 0L || token == lastBlinkToken) return;
-        lastBlinkToken = token;
-        try {
-            stopBlink();
-            ValueAnimator animator = ValueAnimator.ofInt(BLINK_MAX_ALPHA, BLINK_MIN_ALPHA);
-            animator.setDuration(BLINK_HALF_CYCLE_MS);
-            animator.setRepeatMode(ValueAnimator.REVERSE);
-            animator.setRepeatCount(BLINK_REPEAT_COUNT);
-            animator.setInterpolator(new LinearInterpolator());
-            animator.addUpdateListener(animation -> {
-                if (!overlayAdded) return;
-                Object value = animation.getAnimatedValue();
-                if (value instanceof Integer) drawable.setAlpha((Integer) value);
-            });
-            animator.addListener(new AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(Animator animation) {
-                    if (blink == animation) settleBlink();
-                }
-                @Override public void onAnimationCancel(Animator animation) {
-                    if (blink == animation) settleBlink();
-                }
-            });
-            blink = animator;
-            animator.start();
-        } catch (RuntimeException | LinkageError ignored) {
-            // A failing animation must leave the hint visible at full strength.
-            settleBlink();
-        }
-    }
-
-    private void settleBlink() {
-        blink = null;
-        try {
-            drawable.setAlpha(BLINK_MAX_ALPHA);
-        } catch (RuntimeException ignored) {
-            // The drawable is already detached; nothing to restore.
-        }
-    }
-
-    private void stopBlink() {
-        ValueAnimator running = blink;
-        blink = null;
-        if (running == null) return;
-        try {
-            running.cancel();
-        } catch (RuntimeException ignored) {
-            // Cancelling is best effort; alpha is restored below.
-        }
-        try {
-            drawable.setAlpha(BLINK_MAX_ALPHA);
-        } catch (RuntimeException ignored) {
-            // The drawable is already detached; nothing to restore.
-        }
     }
 
     /** Fixed-string diagnostic so a device check can tell the signal apart from the layout. */
@@ -314,7 +244,7 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
         try {
             DataSavingDiagnostics.onCacheIndicator(state);
         } catch (RuntimeException | LinkageError ignored) {
-            // A missing diagnostics class must not affect the hint.
+            // A missing diagnostics class must not affect the icon.
         }
     }
 
@@ -334,7 +264,6 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
         }
     }
 
-
     /** Resolves the stock three-dot button once and only re-resolves it after it goes away. */
     private View nativeMenu() {
         View cached = menu.get();
@@ -349,8 +278,8 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
     }
 
     /**
-     * Returns 0 when the row can carry the hint, otherwise the classification of the first
-     * condition that fails. The hint is advisory, so any doubt means "do not draw".
+     * Returns 0 when the row can carry the icon, otherwise the classification of the first
+     * condition that fails. The icon is advisory, so any doubt means "do not draw".
      */
     private int rowState(View menu) {
         if (!page.isShown() || page.getWindowVisibility() != View.VISIBLE) return LAYOUT_PAGE_HIDDEN;
@@ -367,28 +296,37 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
     }
 
     /**
-     * Places the glyph on the same line as the three-dot button and the collapse chevron,
-     * immediately to its left, so the row keeps its height and nothing moves.
-     * Returns false when there is no room, leaving {@link #visible} undefined.
+     * Places the glyph in a stock 24dp icon box on the same line as the three-dot button,
+     * immediately left of that button's own 24dp icon box, so it reads as one more row icon at the
+     * size of the row's other icons rather than as a separate badge squeezed between buttons.
+     *
+     * <p>The slot is measured from the three-dot's icon centre, not from its wider touch target, so
+     * the 9.30.53 top row (collapse button, spacer, audio/video pill, cast, three-dot) leaves the
+     * glyph in the gap between the cast and three-dot icons without any layout change. If the stock
+     * cast button is present, its own 24dp icon box still stays clear of the glyph.
+     *
+     * <p>Returns false when the glyph would leave the page or cover another button's drawn icon,
+     * leaving {@link #visible} undefined.
      */
     private boolean glyphBounds(View menu) {
-        int size = dp(20);
         menu.getLocationInWindow(menuPosition);
         page.getLocationInWindow(pagePosition);
         int pageX = pagePosition[0];
         int pageY = pagePosition[1];
-        // The touch target is much wider than the three dots it draws, so the glyph is placed from
-        // the centre of that target and kept clear of the drawn dots and of the button beside it.
+        int size = dp(ICON_DP);
         int centerX = menuPosition[0] - pageX + menu.getWidth() / 2;
         int centerY = menuPosition[1] - pageY + menu.getHeight() / 2;
-        int dotsHalfWidth = dp(9);
-        int left = centerX - dotsHalfWidth - dp(4) - size;
+        // The glyph fills the 24dp gap between the neighbouring icon box and the three-dot's own
+        // 24dp icon box, which is the only free room the 9.30.53 row has at stock icon sizes.
+        int left = centerX - size / 2 - size;
+        int right = left + size;
         int top = centerY - size / 2;
-        if (left < 0 || top < 0) return false;
-        if (left + size > page.getWidth() || top + size > page.getHeight()) return false;
+        if (left < 0 || top < 0 || right > page.getWidth() || top + size > page.getHeight()) {
+            return false;
+        }
         // Refuse rather than cover a stock button: the row must keep its look and its taps.
-        if (overlapsSibling(menu, left, top, left + size, top + size, pageX, pageY)) return false;
-        visible.set(left, top, left + size, top + size);
+        if (overlapsSibling(menu, left, top, right, top + size, pageX, pageY)) return false;
+        visible.set(left, top, right, top + size);
         return true;
     }
 
@@ -428,7 +366,6 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
     }
 
     private void removeOverlay() {
-        stopBlink();
         if (!overlayAdded) return;
         overlayAdded = false;
         try {
@@ -439,36 +376,38 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
     }
 
     /**
-     * YouTube Music's own "downloaded" mark: the filled circle with a check cut out, from the
-     * app's {@code yt_fill_downloaded_vd_theme_24} vector (same 24 unit viewport and path data),
-     * drawn in the same plain white as the neighbouring three-dot and cast icons.
+     * YouTube Music's own download icon: the app's {@code yt_fill_download_vd_theme_24} vector,
+     * drawn from the same 24 unit viewport and the same path data (a solid down-arrow above a short
+     * base bar) in the same plain white as the neighbouring three-dot and cast icons. It is drawn
+     * at a stock 24dp icon size and never animated, so it matches the row instead of standing out.
      */
     private static final class IndicatorDrawable extends Drawable {
         /** The vector's viewport width and height. */
         private static final float VIEWPORT = 24f;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path badge = new Path();
-        private int alpha = 0xFF;
+        private final Path glyph = new Path();
 
         IndicatorDrawable() {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Color.WHITE);
-            // Circle: M12,2C6.5,2 2,6.5 2,12c0,5.5 4.5,10 10,10s10,-4.5 10,-10C22,6.5 17.5,2 12,2z
-            badge.moveTo(12f, 2f);
-            badge.cubicTo(6.5f, 2f, 2f, 6.5f, 2f, 12f);
-            badge.cubicTo(2f, 17.5f, 6.5f, 22f, 12f, 22f);
-            badge.cubicTo(17.5f, 22f, 22f, 17.5f, 22f, 12f);
-            badge.cubicTo(22f, 6.5f, 17.5f, 2f, 12f, 2f);
-            badge.close();
-            // Check, cut out of the circle: M9.8,16.9l-3.3,-3.3l1.4,-1.4l1.9,1.9l6.3,-6.3l1.4,1.4L9.8,16.9z
-            badge.moveTo(9.8f, 16.9f);
-            badge.lineTo(6.5f, 13.6f);
-            badge.lineTo(7.9f, 12.2f);
-            badge.lineTo(9.8f, 14.1f);
-            badge.lineTo(16.1f, 7.8f);
-            badge.lineTo(17.5f, 9.2f);
-            badge.close();
-            badge.setFillType(Path.FillType.EVEN_ODD);
+            // Base bar: M18,18v2L6,20v-2h12z
+            glyph.moveTo(18f, 18f);
+            glyph.lineTo(18f, 20f);
+            glyph.lineTo(6f, 20f);
+            glyph.lineTo(6f, 18f);
+            glyph.close();
+            // Down-arrow: M17.4,11.7L16,10.3l-3,2.9L13,4h-2v9.2l-3,-2.9 -1.4,1.4 5.4,5.4 5.4,-5.4z
+            glyph.moveTo(17.4f, 11.7f);
+            glyph.lineTo(16f, 10.3f);
+            glyph.lineTo(13f, 13.2f);
+            glyph.lineTo(13f, 4f);
+            glyph.lineTo(11f, 4f);
+            glyph.lineTo(11f, 13.2f);
+            glyph.lineTo(8f, 10.3f);
+            glyph.lineTo(6.6f, 11.7f);
+            glyph.lineTo(12f, 17.1f);
+            glyph.lineTo(17.4f, 11.7f);
+            glyph.close();
         }
 
         @Override public void draw(Canvas canvas) {
@@ -479,15 +418,14 @@ public final class CacheSavedIndicator implements Runnable, View.OnAttachStateCh
             int save = canvas.save();
             canvas.translate(bounds.left, bounds.top);
             canvas.scale(width / VIEWPORT, height / VIEWPORT);
-            canvas.drawPath(badge, paint);
+            canvas.drawPath(glyph, paint);
             canvas.restoreToCount(save);
         }
 
-        /** Scales the drawn alpha, so the hint can fade or blink without touching the geometry. */
+        /** Keeps the Drawable contract; the icon is drawn at full strength while it is placed. */
         @Override public void setAlpha(int alpha) {
             int clamped = Math.max(0, Math.min(0xFF, alpha));
-            if (this.alpha == clamped) return;
-            this.alpha = clamped;
+            if (paint.getAlpha() == clamped) return;
             paint.setAlpha(clamped);
             invalidateSelf();
         }

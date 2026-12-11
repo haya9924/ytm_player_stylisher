@@ -64,10 +64,10 @@ val classicPlayerPatch = patch(
 
     val cacheSavedIndicator by booleanOption(
         key = "cacheSavedIndicator",
-        default = false,
-        title = "保存済みキャッシュのアイコンを表示（実験的）",
-        description = "優先保持で実際にキャッシュに残っている曲だけ、右上に保存済みの印を表示します。" +
-            "保持が始まった直後は数回点滅します。オフライン保存や通信量の削減を示すものではありません。",
+        default = true,
+        title = "ダウンロードアイコンを表示（実験的）",
+        description = "優先保持で実際にキャッシュに残っている曲だけ、右上に三点ボタンと同じ24dp・同じ白の" +
+            "ダウンロードアイコンを静的に表示します（点滅しません）。オフライン保存や通信量の削減を示すものではありません。",
     )
 
     val sharedCacheSupplierProbe by booleanOption(
@@ -127,7 +127,7 @@ val classicPlayerPatch = patch(
                 installCacheBudgetHook(capMiB)
             }
             check(cacheSavedIndicator != true || (experimentalRecording == true && capacityRetention == true)) {
-                "Cache-saved indicator requires scoped playback recording and native cache retention"
+                "Cache download icon requires scoped playback recording and native cache retention"
             }
             if (cacheSavedIndicator == true) {
                 enableRetentionHint()

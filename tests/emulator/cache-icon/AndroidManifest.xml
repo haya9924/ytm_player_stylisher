@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.morphe.ym.cacheicontest">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
+    <application android:label="ym_morphe ダウンロードアイコン検証" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="app.morphe.extension.ym.CacheIconPreviewActivity" android:exported="true" />
+    </application>
+</manifest>

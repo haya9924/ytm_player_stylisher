@@ -122,7 +122,9 @@ jobs:
                   name = 'MavenCentralMirror'
                   url = uri('https://maven-central.storage-download.googleapis.com/maven2')
                   content {
-                      excludeGroupByRegex('com\\.android(\\..*)?')
+                      // Only the AndroidX / Google-only groups stay out of the mirror. Everything
+                      // else, including com.android.tools.* artifacts that Maven Central also
+                      // hosts, is served by the mirror so a Central 429 cannot abort the build.
                       excludeGroupByRegex('androidx(\\..*)?')
                   }
               }

@@ -142,6 +142,21 @@ jobs:
           // Patch projects use settings-level repositories. Don't replace them
           // with a project-level mirror, which would hide Google and JitPack.
           gradle.beforeProject { project ->
+              if (project.rootProject.name == 'ym_morphe') {
+                  // The patch bundle needs JitPack's com.github.* builds (MorpheApp smali). Resolve
+                  // that group exclusively from JitPack so a 429 from Maven Central cannot abort it.
+                  addCentralMirror(project.repositories)
+                  def jitpack = project.repositories.maven {
+                      name = 'JitPack'
+                      url = uri('https://jitpack.io')
+                  }
+                  project.repositories.exclusiveContent {
+                      forRepositories(jitpack)
+                      filter {
+                          includeGroupByRegex('com\\.github\\..*')
+                      }
+                  }
+              }
               if (project.rootProject.name == 'morphe-patches-gradle-plugin' ||
                       project.rootProject.name == 'morphe-patcher') {
                   addCentralMirror(project.repositories)

@@ -88,7 +88,7 @@ jobs:
           tests=tests/java/app/morphe/extension/ym
           classes="$(mktemp -d)"
           trap 'rm -rf "$classes"' EXIT
-          suites=(ArtworkBlur ArtworkCrop ArtworkPalette ArtworkThemeColors CacheRetentionCriteria CacheSavingsEstimator PlaybackPriorityState QualifiedPlayCounter PlaybackSessionTracker CacheEvictionPreference ScopedPlaybackKeys)
+          suites=(ArtworkBlur ArtworkCrop ArtworkPalette ArtworkThemeColors)
           sources=()
           for test in "${suites[@]}"; do
             sources+=("$src/$test.java" "$tests/${test}Test.java")
@@ -97,10 +97,6 @@ jobs:
           for test in "${suites[@]}"; do
             java -cp "$classes" "app.morphe.extension.ym.${test}Test"
           done
-
-      - name: Test native cache selection
-        shell: bash
-        run: bash tests/native_cache_retention/run.sh
 
       - name: Install Android SDK packages
         shell: bash

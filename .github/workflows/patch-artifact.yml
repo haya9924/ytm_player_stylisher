@@ -129,6 +129,10 @@ jobs:
           }
           gradle.beforeSettings { settings ->
               addCentralMirror(settings.pluginManagement.repositories)
+              // The plugin markers for com.android.* are published to Google Maven. Without it
+              // the Gradle Plugin Portal redirects those lookups to Maven Central, which answers
+              // HTTP 429 on shared runners and aborts settings evaluation.
+              settings.pluginManagement.repositories.google()
               // Composite builds that the settings plugin comes from have their own
               // pluginManagement repositories; keep the Gradle Plugin Portal visible,
               // after the mirror so plugin metadata is not fetched from Maven Central.
@@ -167,7 +171,19 @@ jobs:
           if [ -n "${JAVA_HOME_17_X64:-}" ] && [ -n "${JAVA_HOME_21_X64:-}" ]; then
             export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.java.installations.paths=${JAVA_HOME_17_X64},${JAVA_HOME_21_X64}"
           fi
-          ./gradlew :patches:buildAndroid --no-daemon --max-workers=2 --no-parallel --console=plain -Pgpr.user=unused -Pgpr.key=unused
+          # Maven Central rate-limits shared runners with HTTP 429; retry the resolution a few
+          # times before failing the workflow.
+          for attempt in 1 2 3; do
+            if ./gradlew :patches:buildAndroid --no-daemon --max-workers=2 --no-parallel --console=plain -Pgpr.user=unused -Pgpr.key=unused; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Gradle build failed after $attempt attempts"
+              exit 1
+            fi
+            echo "::warning::Gradle build failed (attempt $attempt); retrying in 30s"
+            sleep 30
+          done
 
       - name: Validate and stage bundle
         id: bundle

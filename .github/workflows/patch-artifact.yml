@@ -129,54 +129,48 @@ jobs:
                   }
               }
           }
+          def addJitpack = { repositories ->
+              // The patcher and the patch bundle need JitPack's com.github.* builds.
+              def jitpack = repositories.maven {
+                  name = 'JitPack'
+                  url = uri('https://jitpack.io')
+              }
+              repositories.exclusiveContent {
+                  forRepositories(jitpack)
+                  filter {
+                      includeGroupByRegex('com\\.github\\..*')
+                  }
+              }
+          }
+          def addGoogle = { repositories ->
+              // Android build tools (apksig, apkzlib) and the com.android.* plugin markers are
+              // published to Google Maven; Maven Central rate-limits shared runners with HTTP 429.
+              def googleMaven = repositories.findByName('Google') ?: repositories.google()
+              repositories.exclusiveContent {
+                  forRepositories(googleMaven)
+                  filter {
+                      includeGroupByRegex('com\\.android(\\..*)?')
+                      includeGroupByRegex('androidx(\\..*)?')
+                  }
+              }
+          }
           gradle.beforeSettings { settings ->
               addCentralMirror(settings.pluginManagement.repositories)
-              // The plugin markers for com.android.* are published to Google Maven. Without it
-              // the Gradle Plugin Portal redirects those lookups to Maven Central, which answers
-              // HTTP 429 on shared runners and aborts settings evaluation.
-              settings.pluginManagement.repositories.google()
+              addGoogle(settings.pluginManagement.repositories)
               // Composite builds that the settings plugin comes from have their own
               // pluginManagement repositories; keep the Gradle Plugin Portal visible,
               // after the mirror so plugin metadata is not fetched from Maven Central.
               settings.pluginManagement.repositories.gradlePluginPortal()
               addCentralMirror(settings.dependencyResolutionManagement.repositories)
+              addGoogle(settings.dependencyResolutionManagement.repositories)
+              addJitpack(settings.dependencyResolutionManagement.repositories)
           }
-          // Patch projects use settings-level repositories. Don't replace them
-          // with a project-level mirror, which would hide Google and JitPack.
           gradle.beforeProject { project ->
-              if (project.rootProject.name == 'ym_morphe') {
-                  // The patch bundle needs JitPack's com.github.* builds (MorpheApp smali). Resolve
-                  // that group exclusively from JitPack so a 429 from Maven Central cannot abort it.
-                  addCentralMirror(project.repositories)
-                  // Android build tools (apksig, apkzlib) are published to Google Maven only.
-                  project.repositories.google()
-                  def jitpack = project.repositories.maven {
-                      name = 'JitPack'
-                      url = uri('https://jitpack.io')
-                  }
-                  project.repositories.exclusiveContent {
-                      forRepositories(jitpack)
-                      filter {
-                          includeGroupByRegex('com\\.github\\..*')
-                      }
-                  }
-              }
-              if (project.rootProject.name == 'morphe-patches-gradle-plugin' ||
-                      project.rootProject.name == 'morphe-patcher') {
-                  addCentralMirror(project.repositories)
-                  project.afterEvaluate {
-                      // An HTTP 429 from Maven Central is fatal in Gradle rather than a
-                      // miss. Resolve these Google-only dependencies exclusively in Google Maven.
-                      def googleMaven = project.repositories.findByName('Google') ?: project.repositories.google()
-                      project.repositories.exclusiveContent {
-                          forRepositories(googleMaven)
-                          filter {
-                              includeGroupByRegex('com\\.android(\\..*)?')
-                              includeGroupByRegex('androidx(\\..*)?')
-                          }
-                      }
-                  }
-              }
+              // Patch projects resolve some dependencies at project level; keep the mirror in
+              // front and route the Google-only and JitPack groups away from Maven Central.
+              addCentralMirror(project.repositories)
+              addGoogle(project.repositories)
+              addJitpack(project.repositories)
           }
           GRADLE
 

@@ -104,16 +104,18 @@ APK、解析したアプリのコード、クラッシュログ、SDK・ツー�
 `Patch artifact` ワークフロー（`.github/workflows/patch-artifact.yml`）は push 時と手動実行時に次を artifact として公開します。
 
 - `ym_morphe-<version>-<sha>`: このプロジェクトのバンドル（`patches-<version>.mpp`）
-- `ym_morphe-<version>-<sha>-official-merged`: 公式 Morphe Patches のバンドルと統合した単一 `.mpp`
+- `ym_morphe-<version>-<sha>-with-official`: 上記と公式 Morphe Patches（`vars.OFFICIAL_BUNDLE_TAG`、既定 `v2.5.0`）の `.mpp` を同梱した ZIP
 
-統合バンドルは `scripts/merge_patch_bundles.py` が作ります。公式バンドルを土台に、このプロジェクト固有のエントリだけを追加し、`classes.dex` は両方のクラスから d8 で作り直します（2つの dex をそのまま結合すると重複クラスで失敗するため）。公式側と同名のクラスは新しい側（`ym_morphe`）を採用します。生成後は dex と `extensions/ym.mpe`、両方のパッチクラスが入っていること、クラス数が公式より増えていることを検証します。
+Morphe は複数のバンドルを同時に読み込めるため、`-with-official` の ZIP を展開し、**2 つの `.mpp` をどちらも Morphe に追加**してから、公式は推奨セット、`ym_morphe` は必要なものを選んで適用します。
 
-ワークフローは公式リリース資産をタグ固定で取得します（`vars.OFFICIAL_BUNDLE_TAG` で変更可、`vars.OFFICIAL_BUNDLE_SHA256` を設定すると digest も検証）。ローカルで同じ統合バンドルを作るには:
+単一ファイルへの統合は行いません。`scripts/merge_patch_bundles.py` で作った統合バンドルは古い CLI では読めますが、公式 2.5.0 と統合したものを新しい Morphe CLI（2.7.0）で列挙すると `ym_morphe` 側の 2 件しか表示されず、公式パッチが適用対象から外れます。`ym_morphe` を公式 2.5.0 と併用するには、このリポジトリの依存も公式と同じ **patches-library 2.3.3 / patcher 2.8.2 / settings plugin `software.morphe.patches` 2.3.0** でビルドする必要があります（旧 2.1.1 でビルドしたバンドルは `NoSuchMethodError` で失敗します）。
+
+ワークフローは公式リリース資産をタグ固定で取得します（`vars.OFFICIAL_BUNDLE_TAG` で変更可、`vars.OFFICIAL_BUNDLE_SHA256` を設定すると digest も検証）。統合バンドルをどうしてもローカルで作りたい場合:
 
 ```bash
 python3 scripts/merge_patch_bundles.py \
-  --base morphe-patches/patches/build/libs/patches-2.1.0.mpp \
+  --base /path/to/official/patches-2.5.0.mpp \
   --extra ym_morphe/patches/build/libs/patches-1.8.0.mpp \
-  --output output/ym_morphe-merged-official.mpp \
+  --output output/ym_morphe-with-official.mpp \
   --d8 tools/android-sdk/build-tools/36.0.0/d8
 ```

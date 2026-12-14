@@ -4,6 +4,7 @@
 /morphe-patches/
 /morphe-patches-library/
 /morphe-patches-library
+/morphe-patches-gradle-plugin/
 /research/
 /output/
 /.gradle-home/

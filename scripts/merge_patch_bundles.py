@@ -33,15 +33,18 @@ def read_entries(bundle: Path) -> dict[str, bytes]:
         return {name: archive.read(name) for name in archive.namelist() if not name.endswith("/")}
 
 
-def merge(base: Path, extra: Path, output: Path, d8: Path) -> None:
+def merge(base: Path, extra: Path, output: Path, d8: Path, prefer_base: bool = False) -> None:
     base_entries = read_entries(base)
     extra_entries = read_entries(extra)
     if DEX not in base_entries or DEX not in extra_entries:
         raise SystemExit(f"both bundles must contain {DEX}")
 
-    # Classes are rebuilt from all of them, with the extra bundle's copy winning a shared path.
+    # Classes are rebuilt from all of them. The extra bundle's copy normally wins a shared path;
+    # when the base is the newer build (prefer_base), the base copy wins instead so the merged
+    # bundle keeps one consistent patch library.
     classes: dict[str, bytes] = {}
-    for entries in (base_entries, extra_entries):
+    sources = (extra_entries, base_entries) if prefer_base else (base_entries, extra_entries)
+    for entries in sources:
         for name, data in entries.items():
             if name.endswith(".class"):
                 classes[name] = data
@@ -50,6 +53,7 @@ def merge(base: Path, extra: Path, output: Path, d8: Path) -> None:
         name
         for name in set(base_entries) & set(extra_entries)
         if name.endswith(".class") and base_entries[name] != extra_entries[name]
+        and not prefer_base
     )
     conflicts = sorted(
         name
@@ -58,7 +62,11 @@ def merge(base: Path, extra: Path, output: Path, d8: Path) -> None:
         and base_entries[name] != extra_entries[name]
     )
     if conflicts:
-        raise SystemExit(f"bundles define different contents for {conflicts[:5]}")
+        if not prefer_base:
+            raise SystemExit(f"bundles define different contents for {conflicts[:5]}")
+        # A newer base bundle is built against a newer patch library, so its shared generated
+        # extensions must stay authoritative; the extra bundle's own entries are unaffected.
+        print(f"keeping the base copy of {len(conflicts)} shared entrie(s): {conflicts[:5]}")
 
     with tempfile.TemporaryDirectory() as scratch_dir:
         scratch = Path(scratch_dir)
@@ -89,8 +97,11 @@ def merge(base: Path, extra: Path, output: Path, d8: Path) -> None:
             for name, data in entries.items():
                 if name in REBUILT or name.endswith("/") or name in written:
                     continue
-                # Classes are written from the merged map below, so the extra bundle's newer
-                # copy of a shared source path replaces the base one.
+                # Shared non-class entries keep the base copy when the caller allowed it.
+                if name in base_entries and name in extra_entries and name in conflicts:
+                    continue
+                # Classes are written from the merged map below, where the winning copy of a
+                # shared source path was already chosen.
                 archive.writestr(name, classes[name] if name.endswith(".class") else data)
                 written.add(name)
         for name, data in classes.items():
@@ -135,13 +146,19 @@ def main() -> int:
     parser.add_argument("--extra", required=True, type=Path, help="bundle merged into the base")
     parser.add_argument("--output", required=True, type=Path, help="merged bundle to write")
     parser.add_argument("--d8", required=True, type=Path, help="d8 executable from Android build-tools")
+    parser.add_argument(
+        "--prefer-base-on-conflict",
+        action="store_true",
+        help="keep the base bundle's copy of shared non-class entries (needed when the base was "
+             "built against a newer patch library, e.g. merging into a newer official bundle)",
+    )
     args = parser.parse_args()
     for bundle in (args.base, args.extra):
         if not bundle.is_file():
             raise SystemExit(f"missing bundle: {bundle}")
     if not (args.d8.is_file() and os.access(args.d8, os.X_OK)):
         raise SystemExit(f"missing d8: {args.d8}")
-    merge(args.base, args.extra, args.output, args.d8)
+    merge(args.base, args.extra, args.output, args.d8, args.prefer_base_on_conflict)
     return 0
 
 

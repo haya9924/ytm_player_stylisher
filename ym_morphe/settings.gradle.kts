@@ -1,6 +1,7 @@
 rootProject.name = "ym_morphe"
 
 pluginManagement {
+    includeBuild("../morphe-patches-gradle-plugin")
     repositories {
         mavenLocal()
         gradlePluginPortal()
@@ -18,7 +19,7 @@ pluginManagement {
 }
 
 plugins {
-    id("app.morphe.patches") version "2.1.0"
+    id("software.morphe.patches")
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
@@ -30,15 +31,20 @@ settings {
 }
 
 // Optional local builds, used here without GitHub Packages credentials.
-mapOf("morphe-patcher" to "app.morphe:morphe-patcher").forEach { (path, module) ->
-    val dir = file("../$path")
-    if (dir.exists()) includeBuild(dir) { dependencySubstitution { substitute(module(module)).using(project(":")) } }
-}
+mapOf("morphe-patcher" to listOf("app.morphe:morphe-patcher", "io.github.morpheapp:morphe-patcher"))
+    .forEach { (path, modules) ->
+        val dir = file("../$path")
+        if (dir.exists()) includeBuild(dir) {
+            dependencySubstitution { modules.forEach { substitute(module(it)).using(project(":")) } }
+        }
+    }
 file("../morphe-patches-library").let { dir ->
     if (dir.exists()) includeBuild(dir) {
         dependencySubstitution {
-            substitute(module("app.morphe:morphe-patches-library")).using(project(":patch-library"))
-            substitute(module("app.morphe:morphe-extensions-library")).using(project(":extension-library"))
+            listOf("app.morphe", "io.github.morpheapp").forEach { group ->
+                substitute(module("$group:morphe-patches-library")).using(project(":patch-library"))
+                substitute(module("$group:morphe-extensions-library")).using(project(":extension-library"))
+            }
         }
     }
 }

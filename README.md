@@ -49,10 +49,13 @@ GitHub Packages を利用する場合、必要な認証情報は環境変数 `GI
 
 この開発環境では、リポジトリ直下に次の依存ソースを別途配置し、`settings.gradle.kts` の optional composite build を使用しています。依存ソースそのものは公開対象に含めません。
 
+公式パッチ 2.5.0（`Patcher-Version: 2.8.2`）と同じツールチェーンでビルドするため、依存は次の版に合わせています。
+
 | 配置先 | リポジトリ | 検証した commit |
 | --- | --- | --- |
-| `morphe-patcher/` | https://github.com/MorpheApp/morphe-patcher | `d19545e8505e0329cc640723cb8ff91eddd3cd05` |
-| `morphe-patches-library/` | https://github.com/MorpheApp/morphe-patches-library | `11f8c7e4d9dd64e18b0594d2c7cbf09176a65327` |
+| `morphe-patcher/` | https://github.com/MorpheApp/morphe-patcher | `b3ec1e5994373d952c22a72942fab29b100cf672`（v2.8.2） |
+| `morphe-patches-library/` | https://github.com/MorpheApp/morphe-patches-library | `ba3df5b9ed93b3bf486e6e18df7667d9f879a2c2`（v2.3.3） |
+| `morphe-patches-gradle-plugin/` | https://github.com/MorpheApp/morphe-patches-gradle-plugin | `b5371bf51650a76c968d412f027bb38ffc679529`（v2.3.0、settings plugin `software.morphe.patches`） |
 
 依存ソースとその Gradle プラグインがローカルで解決できる構成では、認証用プロパティに実際の秘密を渡さず、次のダミー値でビルドを検証しました。
 

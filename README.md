@@ -9,10 +9,7 @@ YouTube Music **9.30.53** 向けの Morphe パッチバンドルです。`ym_mor
 - アプリ内設定でプレイヤー背景を調整（0%：テーマ色、100%：ぼかしたジャケット）。白いジャケットでも文字が読めるよう背景の明るさを補正
 - [ジャケットの色をアプリ全体に反映](ym_morphe/README.md#ジャケットの色をアプリ全体に反映)：設定の「アプリ全体のテーマへのジャケット色反映度」スライダー（0〜100%、0% で無効、再起動不要）。背景・バー・メニューはプレイヤーと異なるトーンに調整
 - [アプリ全体をジャケットデザインにする（新エンジン・実験的）](ym_morphe/README.md#アプリ全体をジャケットデザインにする新エンジン実験的)：Morphe のパッチオプション（初期オフ）。ジャケットから4段階のパレットを作り、画面全体・ナビバー・ツールバーへ反映します。どちらのエンジンでも同じ反映度スライダーで 0〜100% に調整できます
-- 「前回の再生を少ない通信で再開する（実験的）」：条件を満たす一時停止でのローカル復元後に、追加のキュー取得だけを省きます（パッチ設定、初期オフ）。
-- 音声キャッシュの優先保持と上限設定、データ削減量プレビュー（初期オン・パッチ設定不要）
 - 画面復帰時の再取得と曲変更時のクロスフェード
-- [再生優先（実験的・初期オフ）](ym_morphe/NETWORK_PRIORITY.md)：再生準備・バッファ不足時に別曲の新規先読みを控える
 
 ### `Move player action buttons into menu`
 
@@ -40,7 +37,7 @@ cd ym_morphe
 ./gradlew :patches:buildAndroid --no-daemon
 ```
 
-出力は `ym_morphe/patches/build/libs/patches-1.7.0.mpp` です。APK 自体は同梱していません。対応する正規の APK を別途用意してください。
+出力は `ym_morphe/patches/build/libs/patches-1.8.0.mpp` です。APK 自体は同梱していません。対応する正規の APK を別途用意してください。
 
 ### 依存関係
 
@@ -48,10 +45,13 @@ GitHub Packages を利用する場合、必要な認証情報は環境変数 `GI
 
 この開発環境では、リポジトリ直下に次の依存ソースを別途配置し、`settings.gradle.kts` の optional composite build を使用しています。依存ソースそのものは公開対象に含めません。
 
+公式パッチ 2.5.0（`Patcher-Version: 2.8.2`）と同じツールチェーンでビルドするため、依存は次の版に合わせています。
+
 | 配置先 | リポジトリ | 検証した commit |
 | --- | --- | --- |
-| `morphe-patcher/` | https://github.com/MorpheApp/morphe-patcher | `d19545e8505e0329cc640723cb8ff91eddd3cd05` |
-| `morphe-patches-library/` | https://github.com/MorpheApp/morphe-patches-library | `11f8c7e4d9dd64e18b0594d2c7cbf09176a65327` |
+| `morphe-patcher/` | https://github.com/MorpheApp/morphe-patcher | `b3ec1e5994373d952c22a72942fab29b100cf672`（v2.8.2） |
+| `morphe-patches-library/` | https://github.com/MorpheApp/morphe-patches-library | `ba3df5b9ed93b3bf486e6e18df7667d9f879a2c2`（v2.3.3） |
+| `morphe-patches-gradle-plugin/` | https://github.com/MorpheApp/morphe-patches-gradle-plugin | `b5371bf51650a76c968d412f027bb38ffc679529`（v2.3.0、settings plugin `software.morphe.patches`） |
 
 依存ソースとその Gradle プラグインがローカルで解決できる構成では、認証用プロパティに実際の秘密を渡さず、次のダミー値でビルドを検証しました。
 
@@ -78,8 +78,6 @@ java -cp /tmp/ym-player-tests app.morphe.extension.ym.ArtworkPaletteTest
 - `bash tests/emulator/artwork/build.sh output/artwork-theme`：同じ配色クラスを使う Android 検証用 APK をビルド。起動すると切り替え・標準色への復帰・白ジャケットの検査を自動実行
 - `tests/check_player_action_overflow.py ORIGINAL OVERFLOW STYLING BOTH`：元 APK と3通りの適用後 APK を比較し、操作行と三点ボタンの変更が移動パッチを選択したときだけ入ることを検査
 - `tests/check_layout_compat.py ORIGINAL_DECODED PATCHED_DECODED`：apktool で展開した元 APK と適用後 APK の背景位置・描画順のリソースを比較
-- `tests/java/.../CacheSavingsEstimatorTest.java`：キャッシュ上限・優先保持の削減量推測を JVM 上で検査
-- `tests/native_cache_retention/NativeCacheRetentionTest.java`：ネイティブキャッシュ保持の判定を検査
 
 これらは実機での見た目やタッチ操作を保証するテストではありません。
 
@@ -98,16 +96,18 @@ APK、解析したアプリのコード、クラッシュログ、SDK・ツー�
 `Patch artifact` ワークフロー（`.github/workflows/patch-artifact.yml`）は push 時と手動実行時に次を artifact として公開します。
 
 - `ym_morphe-<version>-<sha>`: このプロジェクトのバンドル（`patches-<version>.mpp`）
-- `ym_morphe-<version>-<sha>-official-merged`: 公式 Morphe Patches のバンドルと統合した単一 `.mpp`
+- `ym_morphe-<version>-<sha>-with-official`: 上記と公式 Morphe Patches（`vars.OFFICIAL_BUNDLE_TAG`、既定 `v2.5.0`）の `.mpp` を同梱した ZIP
 
-統合バンドルは `scripts/merge_patch_bundles.py` が作ります。公式バンドルを土台に、このプロジェクト固有のエントリだけを追加し、`classes.dex` は両方のクラスから d8 で作り直します（2つの dex をそのまま結合すると重複クラスで失敗するため）。公式側と同名のクラスは新しい側（`ym_morphe`）を採用します。生成後は dex と `extensions/ym.mpe`、両方のパッチクラスが入っていること、クラス数が公式より増えていることを検証します。
+Morphe は複数のバンドルを同時に読み込めるため、`-with-official` の ZIP を展開し、**2 つの `.mpp` をどちらも Morphe に追加**してから、公式は推奨セット、`ym_morphe` は必要なものを選んで適用します。
 
-ワークフローは公式リリース資産をタグ固定で取得します（`vars.OFFICIAL_BUNDLE_TAG` で変更可、`vars.OFFICIAL_BUNDLE_SHA256` を設定すると digest も検証）。ローカルで同じ統合バンドルを作るには:
+単一ファイルへの統合は行いません。`scripts/merge_patch_bundles.py` で作った統合バンドルは古い CLI では読めますが、公式 2.5.0 と統合したものを新しい Morphe CLI（2.7.0）で列挙すると `ym_morphe` 側の 2 件しか表示されず、公式パッチが適用対象から外れます。`ym_morphe` を公式 2.5.0 と併用するには、このリポジトリの依存も公式と同じ **patches-library 2.3.3 / patcher 2.8.2 / settings plugin `software.morphe.patches` 2.3.0** でビルドする必要があります（旧 2.1.1 でビルドしたバンドルは `NoSuchMethodError` で失敗します）。
+
+ワークフローは公式リリース資産をタグ固定で取得します（`vars.OFFICIAL_BUNDLE_TAG` で変更可、`vars.OFFICIAL_BUNDLE_SHA256` を設定すると digest も検証）。統合バンドルをどうしてもローカルで作りたい場合:
 
 ```bash
 python3 scripts/merge_patch_bundles.py \
-  --base morphe-patches/patches/build/libs/patches-2.1.0.mpp \
-  --extra ym_morphe/patches/build/libs/patches-1.7.0.mpp \
-  --output output/ym_morphe-merged-official.mpp \
+  --base /path/to/official/patches-2.5.0.mpp \
+  --extra ym_morphe/patches/build/libs/patches-1.8.0.mpp \
+  --output output/ym_morphe-with-official.mpp \
   --d8 tools/android-sdk/build-tools/36.0.0/d8
 ```

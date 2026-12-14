@@ -4,6 +4,7 @@
 /morphe-patches/
 /morphe-patches-library/
 /morphe-patches-library
+/morphe-patches-gradle-plugin/
 /research/
 /output/
 /.gradle-home/
@@ -74,3 +75,4 @@ secrets*
 
 # Local Gradle user home used when the machine-level cache is read-only.
 /.gradle-home/
+/.tmp/

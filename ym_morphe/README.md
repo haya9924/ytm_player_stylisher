@@ -50,9 +50,6 @@ YouTube Music の設定から「ym_morphe プレイヤー設定」を開き、�
 
 9.30.53 へのパッチ適用と、切り替えボタンを取得する全3か所のフックを検証済みです。Android 13 の x86_64 エミュレーターでは、同じ設定画面と非表示処理を使う検証用アプリで設定保存・非表示・再表示を確認しました（画像は `output/screenshots/`）。YouTube Music 本体は arm64-v8a 専用のため、このエミュレーターにはインストールできませんでした。
 
-## 再生優先（1.6.0）
-「ym_morphe プレイヤー設定」に初期オフの実験的なスイッチを追加。準備・バッファリング・シーク中に別曲の新規先読みを最長 15 秒控え、再生開始後は最大 3 秒で解除します。画像やログの制御ではありません。詳細・副作用・検証範囲は [NETWORK_PRIORITY.md](NETWORK_PRIORITY.md) を参照してください。実機での動作・改善量は未確認です。
-
 ## アクションバーを三点メニューに移す
 Morphe で YouTube Music 9.30.53 にパッチを適用するときに、**Move player action buttons into menu** を選択してください（初期状態では未選択）。デザイン変更パッチ `ym_morphe` は不要です。
 
@@ -63,21 +60,6 @@ Morphe で YouTube Music 9.30.53 にパッチを適用するときに、**Move p
 9.30.53 の APK への単独適用と、`ym_morphe`、公式 Hide、GmsCore support との各併用適用を確認しました。Android エミュレーターでは検証用アプリで操作行の開閉、元ボタンのタップ、空・無効時の標準メニューへのフォールバック、曲変更後の操作行の切り替えを確認しました。YouTube Music 本体の実機操作は未確認です。
 
 `Move player action buttons into menu` は `PlayerActionOverflowPatch.kt` が担当し、共有拡張 `ymPlayerExtensionPatch` に依存します。`ym_morphe` も同じ拡張に依存するため、どちらか一方だけを選んでも `extensions/ym.mpe` は 1 回だけ適用されます。
-
-## キャッシュ保持と上限設定・データ削減量プレビュー
-「ym_morphe プレイヤー設定」に「音声キャッシュの優先保持と上限設定」を追加しました。よく聴く曲の音声キャッシュを容量不足時の自動削除から優先的に守るスイッチ（初期オン）と、キャッシュ上限（`0`＝標準／アプリ任せ、16〜2048 MB、プリセット 標準・128・256・512・1024・2048 MB）を設定できます。`16〜2048` を指定すると、ホストの標準キャッシュ上限を指定値（MiB → バイト換算、テスト用 cap オプション有効時は小さい方）に置き換えます。`0` のままなら標準の上限を維持します。
-
-同じ画面で、優先保持の基準（保持に必要な再生回数 1〜999回、最低再生時間 1〜3600秒、曲の長さに対する割合 1〜100%、初期値 2回・30秒・50%）も変更できます。1回と数える時間は、設定した秒数と曲長×割合の短い方です。曲長が不明なら秒数だけを使います。設定は5項目まとめて保存され、保存直後にメモリ上へも適用されます。
-
-保存前に確認できる**推測データ削減量プレビュー**を追加しました。実効上限・収容曲数目安・優先保持による節約・1回のカウント基準・試算根拠・警告を、入力のたびに再計算して表示します。キャッシュ上限ごとの削減量を比較する棒グラフ（`CacheSavingsChartView`）も同じカードに表示します。実測テレメトリ（現在のキャッシュ使用量・音声曲数と容量・起動後に優先保護した回数・記録済みの再生回数・空き容量）はバックグラウンドで読み込みます。表示はすべて推測値で、実際の通信削減量やオフライン保存を保証するものではありません（有効期限切れ・OS のキャッシュ掃除・動画再生は対象外）。
-
-曲別の再生回数の記録と優先保持は既定オンになりました。テスト用の上限指定 `experimentalTestCacheBudgetMiB` は既定 `0`（無効）のままです。記録はアカウント・曲・再生セッションを端末内ランダムキーで HMAC 化して保存し、生の ID は保存しません。DEX で特定した本体接続候補と残る実機確認は [CACHE_RETENTION.md](CACHE_RETENTION.md) を参照してください。
-
-## 保存済みキャッシュのアイコン（実験的）
-
-Morphe でパッチを適用するときに **保存済みキャッシュのアイコンを表示（実験的）** を選ぶと、全画面プレイヤーの右上、三点ボタンと同じ高さで、そのすぐ左に YouTube Music と同じ「ダウンロード済み」の印（円＋チェック）を表示します。印が出るのは、その曲が「よく聴く曲」の基準を満たし、優先保持によって実際にキャッシュに残っているときだけです。キャッシュから出てきただけの曲や、基準を満たしていない曲では表示しません。保持が始まった直後は 3 回点滅し、その後は点灯したままになります。曲全体のオフライン保存やダウンロード完了を示すものではありません。
-
-このオプションには **曲別の再生回数を端末内に記録（実験的）** と **よく聴く曲の標準キャッシュを優先保持（実験的）** の両方が必要です。三点ボタンそのものは置き換えず、ボタン列の位置・順序・タップ対象も変えません（プレイヤーページの非操作オーバーレイに描画します）。表示条件・点滅の条件・実機での確認内容は [CACHE_RETENTION.md](CACHE_RETENTION.md) の「保存済みキャッシュのアイコン」を参照してください。
 
 ## 実装
 - `ym_morphe/patches/src/main/kotlin/app/morphe/patches/music/layout/classicplayer/ClassicPlayerPatch.kt`
@@ -105,14 +87,8 @@ Morphe でパッチを適用するときに **保存済みキャッシュのア�
   - View の拡大率・移動量を直接変更しない。ハードウェア Bitmap は 400 万画素以下なら一時コピー、超える場合はフォールバック。
 - `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/GradientSettingsActivity.java`
   - YouTube Music の設定に「ym_morphe プレイヤー設定」を追加。背景のジャケット画像の割合を 0〜100% で調整。
-  - 音声キャッシュの優先保持スイッチ、キャッシュ上限（プリセット6種＋数値入力）、保持基準の3項目、保存ボタンを追加。5項目は `CacheRetentionPreferences.saveAll(...)` で一括保存し、`NativeCacheRetention.applyPreferences(...)` で即時反映する。
-  - 「推測データ削減量プレビュー」カードを追加。`CacheSavingsEstimator` による月間削減量・収容曲数・保護枠・警告を入力のたびに更新し、`CacheSavingsChartView` が上限別の比較を描画する。実測キャッシュ・再生履歴・空き容量は `ym-cache-ui-stats` スレッドで読み込んで UI へ反映する（UI スレッドはディスク I/O・ホストロックに触れない）。
   - 「アプリ全体のテーマへのジャケット色反映度」スライダー（`app_theme_color_strength`、0〜100%）を追加し、スクロール背景を `ArtworkTheme.background(...)` で描画する。新旧どちらのエンジンでも同じスライダーを使い、旧エンジンは `ArtworkPalette.surfaceColor(...)` の100%色を標準の暗色へ補間する（0% は塗装しない）。`app_theme_color_strength` が未設定のときの初期値は、旧エンジンでは以前のスイッチ（`artwork_app_theme`）を引き継ぎ、新エンジンでは 100%。
-  - Android 14 以降・パッケージ名変更後でも起動できるよう、設定画面への Intent を実行時に明示的なコンポーネントに変換する。SM-S942Q（クローン `ymverify`）で画面表示・プレビュー更新・`16 MB` 切替の即時適用を確認済み。
-- `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/CacheSavingsEstimator.java`
-  - Android 非依存の純 Java 推測クラス。標準 256 MB・1曲平均 3.8 MB・基準曲 210 秒・最大保護 50 曲を定数化し、LRU ヒット率と優先保持の救済分から月間削減量を求める。`tests/java/.../CacheSavingsEstimatorTest.java` で検証。
-- `ym_morphe/extensions/ym/src/main/java/app/morphe/extension/ym/CacheSavingsChartView.java`
-  - キャッシュ上限ごとの推測削減量を比較する軽量なカスタム View。Android 標準の API だけで描画し、入力変更時に即時更新する。
+  - Android 14 以降・パッケージ名変更後でも起動できるよう、設定画面への Intent を実行時に明示的なコンポーネントに変換する。
 
 ## ビルド
 ```bash
@@ -127,7 +103,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 - ビルド成功、パッチ一覧は `ym_morphe` と `Move player action buttons into menu` の 2 件。
 - バンドルには `extensions/ym.mpe` のみを含み、他アプリ・他パッチの拡張を含まない。
 - 対象 APK への適用成功。公式 GmsCore support と同時適用し、CardView の elevation、元のプレイヤー子要素の順序・配置属性、および新規背景の挿入位置を検証。実際の Android での表示確認ではない。
-- `tests/check_layout_compat.py`、`tests/check_ym_morphe.py` でリソース・バンドル構成を検査。`tests/java/.../ArtworkBlurTest.java`、`ArtworkCropTest.java`、`ArtworkPaletteTest.java`、`ArtworkThemeColorsTest.java`、`CacheSavingsEstimatorTest.java` で計算を JVM 上で検査。
+- `tests/check_layout_compat.py`、`tests/check_ym_morphe.py` でリソース・バンドル構成を検査。`tests/java/.../ArtworkBlurTest.java`、`ArtworkCropTest.java`、`ArtworkPaletteTest.java`、`ArtworkThemeColorsTest.java` で計算を JVM 上で検査。
 
 ## 未確認・制約
 - 実機/エミュレーター未接続のため、小さく残る症状が解消したか、元々のキュー表示時の重なり、設定画面の起動・設定保存、見た目、曲変更時のグラデーション追従、操作、横画面・小画面は未確認。

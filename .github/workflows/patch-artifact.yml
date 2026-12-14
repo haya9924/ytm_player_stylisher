@@ -26,13 +26,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # The official bundle is merged with this project's bundle so a single file carries both
-      # patch sets. The tag is pinned; set vars.OFFICIAL_BUNDLE_SHA256 to also verify the digest.
+      # The official bundle ships next to this project's bundle (Morphe loads both side by
+      # side). The tag is pinned; set vars.OFFICIAL_BUNDLE_SHA256 to also verify the digest.
       - name: Download the official patch bundle
         shell: bash
         run: |
           set -euo pipefail
-          tag="${OFFICIAL_BUNDLE_TAG:-v2.1.0}"
+          tag="${OFFICIAL_BUNDLE_TAG:-v2.5.0}"
           mkdir -p official-bundle
           curl -fsSL --retry 3 -o "official-bundle/patches-${tag#v}.mpp" \
             "https://github.com/MorpheApp/patches/releases/download/${tag}/patches-${tag#v}.mpp"
@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: MorpheApp/morphe-patcher
-          ref: d19545e8505e0329cc640723cb8ff91eddd3cd05
+          ref: b3ec1e5994373d952c22a72942fab29b100cf672
           path: morphe-patcher
           persist-credentials: false
 
@@ -58,7 +58,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: MorpheApp/morphe-patches-library
-          ref: 11f8c7e4d9dd64e18b0594d2c7cbf09176a65327
+          ref: ba3df5b9ed93b3bf486e6e18df7667d9f879a2c2
           path: morphe-patches-library
           persist-credentials: false
 
@@ -66,7 +66,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: MorpheApp/morphe-patches-gradle-plugin
-          ref: 5b7e4619931a8c78b7858e598e002222d37021b9
+          ref: b5371bf51650a76c968d412f027bb38ffc679529
           path: morphe-patches-gradle-plugin
           persist-credentials: false
 
@@ -88,7 +88,7 @@ jobs:
           tests=tests/java/app/morphe/extension/ym
           classes="$(mktemp -d)"
           trap 'rm -rf "$classes"' EXIT
-          suites=(ArtworkBlur ArtworkCrop ArtworkPalette ArtworkThemeColors CacheRetentionCriteria CacheSavingsEstimator PlaybackPriorityState QualifiedPlayCounter PlaybackSessionTracker CacheEvictionPreference ScopedPlaybackKeys)
+          suites=(ArtworkBlur ArtworkCrop ArtworkPalette ArtworkThemeColors)
           sources=()
           for test in "${suites[@]}"; do
             sources+=("$src/$test.java" "$tests/${test}Test.java")
@@ -97,10 +97,6 @@ jobs:
           for test in "${suites[@]}"; do
             java -cp "$classes" "app.morphe.extension.ym.${test}Test"
           done
-
-      - name: Test native cache selection
-        shell: bash
-        run: bash tests/native_cache_retention/run.sh
 
       - name: Install Android SDK packages
         shell: bash
@@ -126,56 +122,60 @@ jobs:
                   name = 'MavenCentralMirror'
                   url = uri('https://maven-central.storage-download.googleapis.com/maven2')
                   content {
-                      excludeGroupByRegex('com\\.android(\\..*)?')
+                      // Only the AndroidX / Google-only groups stay out of the mirror. Everything
+                      // else, including com.android.tools.* artifacts that Maven Central also
+                      // hosts, is served by the mirror so a Central 429 cannot abort the build.
                       excludeGroupByRegex('androidx(\\..*)?')
+                  }
+              }
+          }
+          def addJitpack = { repositories ->
+              // The patcher and the patch bundle need JitPack's com.github.* builds.
+              def jitpack = repositories.maven {
+                  name = 'JitPack'
+                  url = uri('https://jitpack.io')
+              }
+              repositories.exclusiveContent {
+                  forRepositories(jitpack)
+                  filter {
+                      includeGroupByRegex('com\\.github\\..*')
+                  }
+              }
+          }
+          def addGoogle = { repositories ->
+              // Android build tools (apksig, apkzlib) and the com.android.* plugin markers are
+              // published to Google Maven; Maven Central rate-limits shared runners with HTTP 429.
+              def googleMaven = repositories.findByName('Google') ?: repositories.google()
+              repositories.exclusiveContent {
+                  forRepositories(googleMaven)
+                  filter {
+                      includeGroupByRegex('com\\.android(\\..*)?')
+                      includeGroupByRegex('androidx(\\..*)?')
                   }
               }
           }
           gradle.beforeSettings { settings ->
               addCentralMirror(settings.pluginManagement.repositories)
+              addGoogle(settings.pluginManagement.repositories)
+              // Composite builds that the settings plugin comes from have their own
+              // pluginManagement repositories; keep the Gradle Plugin Portal visible,
+              // after the mirror so plugin metadata is not fetched from Maven Central.
+              settings.pluginManagement.repositories.gradlePluginPortal()
               addCentralMirror(settings.dependencyResolutionManagement.repositories)
+              addGoogle(settings.dependencyResolutionManagement.repositories)
+              addJitpack(settings.dependencyResolutionManagement.repositories)
           }
-          // Patch projects use settings-level repositories. Don't replace them
-          // with a project-level mirror, which would hide Google and JitPack.
           gradle.beforeProject { project ->
-              if (project.rootProject.name == 'morphe-patches-gradle-plugin' ||
-                      project.rootProject.name == 'morphe-patcher') {
-                  addCentralMirror(project.repositories)
-                  project.afterEvaluate {
-                      // An HTTP 429 from Maven Central is fatal in Gradle rather than a
-                      // miss. Resolve these Google-only dependencies exclusively in Google Maven.
-                      def googleMaven = project.repositories.findByName('Google') ?: project.repositories.google()
-                      project.repositories.exclusiveContent {
-                          forRepositories(googleMaven)
-                          filter {
-                              includeGroupByRegex('com\\.android(\\..*)?')
-                              includeGroupByRegex('androidx(\\..*)?')
-                          }
-                      }
-                  }
-              }
+              // Patch projects resolve some dependencies at project level; keep the mirror in
+              // front and route the Google-only and JitPack groups away from Maven Central.
+              addCentralMirror(project.repositories)
+              addGoogle(project.repositories)
+              addJitpack(project.repositories)
           }
           GRADLE
 
-      # Settings plugins are resolved before the main build is configured.
-      # Publish this pinned plugin and its marker into the runner's local Maven repo.
-      - name: Bootstrap Morphe Gradle plugin
-        working-directory: morphe-patches-gradle-plugin
-        shell: bash
-        run: |
-          # Remove the pinned upstream release-signing step for this local-only publication.
-          python3 - <<'PY'
-          from pathlib import Path
-
-          build = Path('build.gradle.kts')
-          source = build.read_text()
-          signing = 'signing {\n    useGpgCmd()\n\n    sign(publishing.publications)\n}'
-          if source.count(signing) != 1:
-              raise SystemExit('Unexpected upstream release-signing configuration')
-          build.write_text(source.replace(signing, ''))
-          PY
-          ../ym_morphe/gradlew publishToMavenLocal --no-daemon --max-workers=2 --no-parallel --console=plain
-
+      # The settings plugin is an included build next to the project, so it is
+      # compiled from the pinned checkout instead of being published locally.
       - name: Build patch bundle
         working-directory: ym_morphe
         shell: bash
@@ -184,7 +184,19 @@ jobs:
           if [ -n "${JAVA_HOME_17_X64:-}" ] && [ -n "${JAVA_HOME_21_X64:-}" ]; then
             export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.java.installations.paths=${JAVA_HOME_17_X64},${JAVA_HOME_21_X64}"
           fi
-          ./gradlew :patches:buildAndroid --no-daemon --max-workers=2 --no-parallel --console=plain -Pgpr.user=unused -Pgpr.key=unused
+          # Maven Central rate-limits shared runners with HTTP 429; retry the resolution a few
+          # times before failing the workflow.
+          for attempt in 1 2 3; do
+            if ./gradlew :patches:buildAndroid --no-daemon --max-workers=2 --no-parallel --console=plain -Pgpr.user=unused -Pgpr.key=unused; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Gradle build failed after $attempt attempts"
+              exit 1
+            fi
+            echo "::warning::Gradle build failed (attempt $attempt); retrying in 30s"
+            sleep 30
+          done
 
       - name: Validate and stage bundle
         id: bundle
@@ -248,57 +260,33 @@ jobs:
           echo "Artifact: ${artifact_name}"
           echo "Bundle:   ${staging}/${bundle_name}"
 
-      - name: Merge the official and ym_morphe bundles
-        id: merged
+      # Morphe applies several bundles side by side, and merging them into one file is not
+      # reliable across patcher versions (a merged 2.5.0 bundle is not fully enumerated by the
+      # 2.7 CLI), so the artifact ships both bundles instead of a merged one.
+      - name: Stage both bundles
+        id: both
         shell: bash
         run: |
           set -euo pipefail
-          d8="${ANDROID_HOME}/build-tools/36.0.0/d8"
-          if [ ! -x "$d8" ]; then
-            echo "::error::missing d8 at $d8"
-            exit 1
-          fi
           official="$(find official-bundle -maxdepth 1 -name 'patches-*.mpp' | sort | head -n 1)"
           if [ -z "$official" ]; then
             echo "::error::official bundle not found"
             exit 1
           fi
-          merged_dir="${RUNNER_TEMP}/patch-artifact-merged"
-          rm -rf "$merged_dir"
-          mkdir -p "$merged_dir"
-          merged="${merged_dir}/patches-${{ steps.bundle.outputs.version }}-with-official.mpp"
-          python3 scripts/merge_patch_bundles.py \
-            --base "$official" \
-            --extra "${{ steps.bundle.outputs.mpp-path }}" \
-            --output "$merged" \
-            --d8 "$d8"
-
-          # The single file must stay loadable: a dex, the extension, and the classes of both
-          # patch sets, with more classes than the official bundle alone.
-          unzip -tq "$merged"
-          entries="$(unzip -Z1 "$merged")"
-          for required in classes.dex extensions/ym.mpe; do
-            if ! grep -qxF "$required" <<< "$entries"; then
-              echo "::error::Merged bundle is missing $required"
-              exit 1
-            fi
-          done
-          for required in \
-              app/morphe/patches/music/layout/classicplayer/ClassicPlayerPatchKt.class \
-              app/morphe/patches/all/misc/crashlog/CrashLogPatchKt.class; do
-            if ! grep -qxF "$required" <<< "$entries"; then
-              echo "::error::Merged bundle is missing $required"
-              exit 1
-            fi
-          done
-          official_classes="$(grep -cE '\.class$' <<< "$(unzip -Z1 "$official")" || true)"
-          merged_classes="$(grep -cE '\.class$' <<< "$entries" || true)"
-          if [ "$merged_classes" -le "$official_classes" ]; then
-            echo "::error::Merged bundle has ${merged_classes} classes, official has ${official_classes}"
+          unzip -tq "$official"
+          staging="${RUNNER_TEMP}/patch-artifact-both"
+          rm -rf "$staging"
+          mkdir -p "$staging"
+          cp "${{ steps.bundle.outputs.mpp-path }}" \
+            "$staging/ym_morphe-$(basename "${{ steps.bundle.outputs.mpp-path }}")"
+          cp "$official" "$staging/official-$(basename "$official")"
+          count="$(find "$staging" -maxdepth 1 -type f -name '*.mpp' | wc -l)"
+          if [ "$count" -ne 2 ]; then
+            echo "::error::Expected two bundles in $staging, found $count"
             exit 1
           fi
-          echo "Classes: official ${official_classes} -> merged ${merged_classes}"
-          echo "merged-path=${merged}" >> "$GITHUB_OUTPUT"
+          ls -l "$staging"
+          echo "both-path=${staging}" >> "$GITHUB_OUTPUT"
 
       - name: Upload patch bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -308,10 +296,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload merged patch bundle
+      - name: Upload both bundles
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ steps.bundle.outputs.artifact-name }}-official-merged
-          path: ${{ steps.merged.outputs.merged-path }}
+          name: ${{ steps.bundle.outputs.artifact-name }}-with-official
+          path: ${{ steps.both.outputs.both-path }}
           if-no-files-found: error
           retention-days: 30

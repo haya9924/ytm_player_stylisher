@@ -30,12 +30,29 @@ with zipfile.ZipFile(bandle) as z:
     assert not any(n.startswith(("extensions/music", "extensions/youtube", "extensions/shared", "extensions/reddit")) for n in names)
     for patch_class in ("ClassicPlayerPatchKt", "PlayerActionOverflowPatchKt"):
         assert f"app/morphe/patches/music/layout/classicplayer/{patch_class}.class" in names
+    # The automatic data-saving / cache-retention hooks must not ship either.
+    for retired_hook in ("CacheRetentionDiagnosticHooksKt", "CacheSavedIndicatorHooksKt",
+                         "LowDataPlaybackResumeHooksKt", "NativeCacheRetentionHooksKt",
+                         "PlaybackPriorityHooksKt", "PlaybackRestoreDiagnosticHooksKt",
+                         "ScopedPlayRecordingHooksKt", "SharedCacheSupplierProbeKt"):
+        assert not any(n.endswith(f"/{retired_hook}.class") for n in names), retired_hook
 
 with zipfile.ZipFile(patched_apk) as z:
     dex = [n for n in z.namelist() if n.endswith(".dex")]
     data = [z.read(n) for n in dex]
-    for name in (b"ArtworkGradientView", b"GradientSettingsActivity", b"AudioVideoPill",
-                 b"CacheSavedIndicator", b"NativeCacheRetention"):
+    for name in (b"ArtworkGradientView", b"GradientSettingsActivity", b"AudioVideoPill"):
         assert any(b"Lapp/morphe/extension/ym/" + name + b";" in content for content in data), name
+    # The automatic data-saving / cache-retention subsystem is gone: no entry point may survive in
+    # the patched app, and the bundle must not carry its hooks either.
+    retired = (b"CacheEvictionPreference", b"CacheRetentionCriteria", b"CacheRetentionDiagnostics",
+               b"CacheRetentionPreferences", b"CacheSavedIndicator", b"CacheSavingsChartView",
+               b"CacheSavingsEstimator", b"DataSavingDiagnostics", b"NativeCacheRetention",
+               b"QualifiedPlayCounter", b"ScopedPlayHost", b"ScopedPlaybackKeys",
+               b"ScopedPlaybackRecordingBridge", b"SharedCacheSupplierProbe",
+               b"PlaybackSessionTracker", b"PlaybackRestoreDiagnostics",
+               b"PlaybackNetworkPolicy", b"PlaybackPriorityState")
+    for name in retired:
+        for content in data:
+            assert b"Lapp/morphe/extension/ym/" + name + b";" not in content, name
 
 print("OK: both patch entry classes and the shared player extension are present")

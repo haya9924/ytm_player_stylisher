@@ -26,8 +26,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The official bundle is merged with this project's bundle so a single file carries both
-      # patch sets. The tag is pinned; set vars.OFFICIAL_BUNDLE_SHA256 to also verify the digest.
+      # The official bundle ships next to this project's bundle (Morphe loads both side by
+      # side). The tag is pinned; set vars.OFFICIAL_BUNDLE_SHA256 to also verify the digest.
       - name: Download the official patch bundle
         shell: bash
         run: |
@@ -130,13 +130,13 @@ jobs:
                       excludeGroupByRegex('androidx(\\..*)?')
                   }
               }
-              // Composite builds that the settings plugin comes from have their own
-              // pluginManagement repositories; keep the Gradle Plugin Portal visible,
-              // after the mirror so plugin metadata is not fetched from Maven Central.
-              repositories.gradlePluginPortal()
           }
           gradle.beforeSettings { settings ->
               addCentralMirror(settings.pluginManagement.repositories)
+              // Composite builds that the settings plugin comes from have their own
+              // pluginManagement repositories; keep the Gradle Plugin Portal visible,
+              // after the mirror so plugin metadata is not fetched from Maven Central.
+              settings.pluginManagement.repositories.gradlePluginPortal()
               addCentralMirror(settings.dependencyResolutionManagement.repositories)
           }
           // Patch projects use settings-level repositories. Don't replace them
@@ -239,7 +239,7 @@ jobs:
       # reliable across patcher versions (a merged 2.5.0 bundle is not fully enumerated by the
       # 2.7 CLI), so the artifact ships both bundles instead of a merged one.
       - name: Stage both bundles
-        id: merged
+        id: both
         shell: bash
         run: |
           set -euo pipefail
@@ -252,10 +252,16 @@ jobs:
           staging="${RUNNER_TEMP}/patch-artifact-both"
           rm -rf "$staging"
           mkdir -p "$staging"
-          cp "${{ steps.bundle.outputs.mpp-path }}" "$staging/"
-          cp "$official" "$staging/"
+          cp "${{ steps.bundle.outputs.mpp-path }}" \
+            "$staging/ym_morphe-$(basename "${{ steps.bundle.outputs.mpp-path }}")"
+          cp "$official" "$staging/official-$(basename "$official")"
+          count="$(find "$staging" -maxdepth 1 -type f -name '*.mpp' | wc -l)"
+          if [ "$count" -ne 2 ]; then
+            echo "::error::Expected two bundles in $staging, found $count"
+            exit 1
+          fi
           ls -l "$staging"
-          echo "merged-path=${staging}" >> "$GITHUB_OUTPUT"
+          echo "both-path=${staging}" >> "$GITHUB_OUTPUT"
 
       - name: Upload patch bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -269,6 +275,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.bundle.outputs.artifact-name }}-with-official
-          path: ${{ steps.merged.outputs.merged-path }}
+          path: ${{ steps.both.outputs.both-path }}
           if-no-files-found: error
           retention-days: 30

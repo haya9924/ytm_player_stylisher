@@ -97,9 +97,6 @@ def merge(base: Path, extra: Path, output: Path, d8: Path, prefer_base: bool = F
             for name, data in entries.items():
                 if name in REBUILT or name.endswith("/") or name in written:
                     continue
-                # Shared non-class entries keep the base copy when the caller allowed it.
-                if name in base_entries and name in extra_entries and name in conflicts:
-                    continue
                 # Classes are written from the merged map below, where the winning copy of a
                 # shared source path was already chosen.
                 archive.writestr(name, classes[name] if name.endswith(".class") else data)
@@ -149,8 +146,8 @@ def main() -> int:
     parser.add_argument(
         "--prefer-base-on-conflict",
         action="store_true",
-        help="keep the base bundle's copy of shared non-class entries (needed when the base was "
-             "built against a newer patch library, e.g. merging into a newer official bundle)",
+        help="let the base bundle win every shared entry, classes included (needed when the base "
+             "was built against a newer patch library, e.g. merging into a newer official bundle)",
     )
     args = parser.parse_args()
     for bundle in (args.base, args.extra):

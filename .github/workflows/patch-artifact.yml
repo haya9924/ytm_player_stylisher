@@ -122,9 +122,6 @@ jobs:
           mkdir -p "$init_dir"
           cat > "$init_dir/ym-central-mirror.gradle" <<'GRADLE'
           def addCentralMirror = { repositories ->
-              // Composite builds that the settings plugin comes from have their own
-              // pluginManagement repositories; keep the Gradle Plugin Portal visible.
-              repositories.gradlePluginPortal()
               repositories.maven {
                   name = 'MavenCentralMirror'
                   url = uri('https://maven-central.storage-download.googleapis.com/maven2')
@@ -133,6 +130,10 @@ jobs:
                       excludeGroupByRegex('androidx(\\..*)?')
                   }
               }
+              // Composite builds that the settings plugin comes from have their own
+              // pluginManagement repositories; keep the Gradle Plugin Portal visible,
+              // after the mirror so plugin metadata is not fetched from Maven Central.
+              repositories.gradlePluginPortal()
           }
           gradle.beforeSettings { settings ->
               addCentralMirror(settings.pluginManagement.repositories)
